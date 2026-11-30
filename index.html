@@ -1162,7 +1162,7 @@ const SB_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZ
 /* ===================== 版本檢查 ===================== */
 /* 改版步驟：APP_VER 加 1，上傳網頁，再把資料庫的 app_versions.min_ver 拉到同一個數字 */
 const APP_NAME="inventory";
-const APP_VER=29;
+const APP_VER=30;
 let UPGRADING=false;
 function verCheck(cfg){
   const need=(cfg&&cfg.min_ver)|0;
@@ -3391,11 +3391,13 @@ function viewNewPage(){
         <label class="f"><span class="lbl">擺放位置</span>
           <select onchange="nw.loc=this.value">${LOCS().map(l=>
             `<option ${l===nw.loc?"selected":""}>${esc(l)}</option>`).join("")}</select></label>
-        <label class="f"><span class="lbl">目前倉庫數量</span>
-          <input type="number" min="0" class="num" value="${nw.qty}" onchange="nw.qty=this.value"></label>
+        <label class="f"><span class="lbl">${needsNo(nw.kind)?"現有幾台":"目前倉庫數量"}</span>
+          <input type="number" min="0" class="num" value="${nw.qty}" oninput="nw.qty=this.value"></label>
       </div>
+      ${needsNo(nw.kind)?`<div class="note" style="margin:-4px 0 14px">${nw.kind==="meas"?"量測儀器":"儀器"}要逐台給編號：
+        按「新增品項」後會直接帶到<b>入庫</b>畫面，數量幫你帶好，在那裡選自動或手動編號再送出，才會進倉庫並留下入庫紀錄。</div>`:""}
       <label class="f"><span class="lbl">安全庫存</span>
-        <input type="number" min="0" class="num" value="${nw.safe}" onchange="nw.safe=this.value"></label>
+        <input type="number" min="0" class="num" value="${nw.safe}" oninput="nw.safe=this.value"></label>
       <div class="lbl" style="margin:-9px 0 14px">低於這個數字會變紅色，並出現在待補料頁的「該進貨了」。</div>
       <label class="f"><span class="lbl">分類</span>
         <div class="iseg" style="margin:0">${KINDS.map(([kk,t])=>
@@ -3429,9 +3431,11 @@ async function nwSave(){
   const n=(nw.name||"").trim();
   if(!n) return toast("請填品項名稱");
   if(ALLSKU().includes(n)) return toast(`「${n}」已經在清單裡了`);
+  // 有編號的分類（量測儀器、儀器）：倉庫數量由編號算，要走入庫給號；先建品項，再帶到入庫畫面
+  const numbered=needsNo(nw.kind), want=Math.max(0,parseInt(nw.qty)||0);
   await guard(async()=>{
     await rpc("mgr_item_add",{p_token:token,p_region:REG,p_name:n,p_loc:nw.loc||"未設定",
-      p_qty:Math.max(0,parseInt(nw.qty)||0),p_safety:Math.max(0,parseInt(nw.safe)||0)});
+      p_qty:numbered?0:want,p_safety:Math.max(0,parseInt(nw.safe)||0)});
     await reload();
     const it=(S.items||[]).find(x=>x.sku===n);
     const k=Object.keys(nw.pkgs).length;
@@ -3443,6 +3447,11 @@ async function nwSave(){
           p_std:nw.pkgs[pid],p_valuable:false,p_consumable:false});
     }
     nw=null; ISO=null; await reload(); closePage();
+    if(numbered){
+      goIntake(n); if(want>0) mv.qty=want; render(); window.scrollTo(0,0);
+      toast(`已新增「${n}」。請確認數量、選編號方式後按送出入庫`);
+      return;
+    }
     toast(k?`已新增「${n}」，並排進 ${k} 個包別`:`已新增「${n}」`);
   });
 }
