@@ -371,6 +371,9 @@ th.c-loc{color:var(--muted);background:#F7F8FA}
 .lbinfo{padding:12px 14px}
 .lbbar{display:flex;gap:8px;padding:0 14px 14px;justify-content:space-between}
 .req{color:var(--alert);font-size:12px;font-weight:700}
+/* 異常項目的單獨照片：縮圖，點了看大圖 */
+.shot{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px}
+.shot img{width:72px;height:72px;object-fit:cover;border-radius:3px;border:1.5px solid var(--ok);cursor:zoom-in;flex:0 0 72px}
 .pkgshot{display:flex;gap:12px;padding:12px;border-bottom:1px solid var(--line2);align-items:flex-start}
 .shots2{display:flex;gap:8px;flex:0 0 auto}
 .bigshot.opt{border-color:#C9CDD3;background:#FBFCFD}
@@ -1162,7 +1165,7 @@ const SB_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZ
 /* ===================== 版本檢查 ===================== */
 /* 改版步驟：APP_VER 加 1，上傳網頁，再把資料庫的 app_versions.min_ver 拉到同一個數字 */
 const APP_NAME="inventory";
-const APP_VER=30;
+const APP_VER=31;
 let UPGRADING=false;
 function verCheck(cfg){
   const need=(cfg&&cfg.min_ver)|0;
@@ -1323,7 +1326,7 @@ function blankState(){
   return {warehouse:{},safety:{},onCar:{},records:[],moves:[],manual:[],units:[],
           vehiclesAll:[],vehicleOn:{},vehicleNote:{},vehicleUnits:{},vehicleLend:{},vehicleSrc:{},toolOwner:"",
           items:[],rows:[],pkgs:[],vehicles:[],admins:[],alias:{},price:{},photoMode:"pkg",photoPx:1280,
-          amItems:[],amIds:[],amRows:[],needs:[],locs:[]};
+          amItems:[],amIds:[],amRows:[],needs:[],extras:[],locs:[]};
 }
 function applyConfig(cfg){
   S=S||blankState();
@@ -1471,6 +1474,8 @@ async function applyState(st,urls){
   N.amItems=[...new Set(N.amIds.map(x=>x.name))];
   N.needs=(st.needs||[]).map(n=>({vehicle:n.vehicle,sku:n.item,itemId:n.item_id,
     qty:n.qty,kind:n.kind,done:n.done,date:n.date,session:n.session}));
+  N.extras=(st.extras||[]).map(n=>({vehicle:n.vehicle,sku:n.item,itemId:n.item_id,
+    qty:n.qty,date:n.date,session:n.session}));
   N.manual=(st.manual||[]).map(x=>({id:x.id,vehicle:x.vehicle,sku:x.item,itemId:x.item_id,
     qty:x.qty,note:x.note}));
   S=N;
@@ -2099,11 +2104,12 @@ function lastSubmitBox(){
     ${L.vehicle} 車${am?"上午場":"下午場"}已送出，全部正常。
     <button class="btn ghost tiny" style="margin-left:8px" onclick="dismissLast()">知道了</button></div>`;
   return `<div class="alertbox">
-    <b>${L.vehicle} 車${am?"上午場":"下午場"}少了 ${L.bad.length} 項${am?"，請趁還在案場確認":""}</b>
+    <b>${L.vehicle} 車${am?"上午場":"下午場"}有 ${L.bad.length} 項異常${am?"，請趁還在案場確認":""}</b>
     <ul>${L.bad.map(x=>`<li>${esc(x.name)}　標配 ${x.std}，實際 ${x.actual}（${esc(x.status)}）</li>`).join("")}</ul>
     <div class="note2">${am
       ?"找到的話回頭再盤一次就會更正；確定找不到就會列入待補料。"
-      :"這些已經列入待補料，管理者補貨時會看到。"}</div>
+      :"這些已經列入待補料，管理者補貨時會看到。"}${L.bad.some(x=>x.status==="多出")
+      ?"<br>多出來的東西請帶回公司交給管理者入庫。":""}</div>
     <button class="btn ghost tiny" style="margin-top:9px" onclick="dismissLast()">知道了</button></div>`;
 }
 function viewStart(){
@@ -2160,7 +2166,7 @@ function rowHTML(r){
           s.type==="多出"?`車上有 ${s.actual} 個`:`車上剩 ${s.actual} 個`}</span></div>
       <div style="margin-top:10px"><input type="text" placeholder="備註（選填）" value="${s.note}" oninput="setNote('${r.rid}',this.value)"></div>
       ${byItem()?"":`<div class="shot">
-        ${s.photo?`<img src="${s.photo}">`:""}
+        ${s.photo?`<img src="${s.photo}" alt="這一項的照片" onclick="shotZoom(this.src)">`:""}
         <label class="btn ghost sm" style="cursor:pointer">${s.photo?"重拍":"拍這一項"}
           <input type="file" accept="image/*" capture="environment" class="hide" onchange="shoot('${r.rid}',this)"></label>
         <label class="btn ghost sm" style="cursor:pointer">📁 從相簿選
@@ -2854,6 +2860,7 @@ function viewRestock(){
       <div class="emptyic">✓</div>
       <b>沒有待補料</b>
       所有車都是滿的。外勤盤到短缺之後，這裡會自動出現。</div></div>
+    ${extraCard()}
     ${rsBox()}
     ${buyCard(low)}
   </div>`;
@@ -2892,6 +2899,7 @@ function viewRestock(){
             ${n.auto?"":`<button class="btn ghost tiny" onclick="delManual('${n.id}')">刪</button>`}
           </div>`;}).join("")}</div></div>`;}).join("")}
 
+    ${extraCard()}
     ${rsBox()}
 
     <div class="card hil"><div class="bd">
@@ -2903,6 +2911,66 @@ function viewRestock(){
     ${buyCard(low)}
     <div style="height:16px"></div>
   </div>`;
+}
+/* ---- 車上多出：待收回 ----
+   外勤盤到「多出」→ 列在這裡，收到東西按一下就入庫（留「車輛多出繳回」紀錄）
+   有編號的品項要勾是哪幾台（只列目前登記在這台車上的） */
+let exPick={};   /* key: 車|品項id → [編號id] */
+function extraList(){ return (S.extras||[]).filter(n=>VEH().indexOf(n.vehicle)>=0); }
+function extraCard(){
+  const all=extraList(); if(!all.length) return "";
+  const g={}; all.forEach(n=>{(g[n.vehicle]=g[n.vehicle]||[]).push(n);});
+  const cars=VEH().filter(v=>g[v]);
+  return `<div class="card" id="extraCard"><div class="hd"><h2>車上多出，待收回</h2>
+      <span class="lbl" style="margin-left:auto">${all.length} 項 · ${all.reduce((a,n)=>a+n.qty,0)} 件</span></div>
+    <div class="bd"><div class="lbl">外勤盤到多出來的東西。帶回公司後按「收回入庫」，倉庫數量會直接加回去。</div></div>
+    ${cars.map(v=>{
+      const ls=g[v], plain=ls.filter(n=>!trackedOf(n.itemId));
+      return `<div class="bd nopad" style="border-top:1px solid var(--line2)">
+        <div class="nrow" style="background:var(--bg2,#F7F8FA)"><div class="nbd"><span class="nt">${v} 車</span></div>
+          ${plain.length>1?`<button class="btn tiny" onclick="returnCar('${v}')">這台全部收回</button>`:""}</div>
+        ${ls.map(n=>{
+          const tr=trackedOf(n.itemId), key=v+"|"+n.itemId, sel=exPick[key]||[];
+          const onCar=tr?(S.units||[]).filter(u=>u.itemId===n.itemId&&u.loc===v&&u.status!=="scrap"&&u.status!=="out"):[];
+          const src=`盤點 ${n.date||""}${n.session==="am"?"　·　上午場":""}`;
+          return `<div class="nrow">
+            <div class="nbd"><span class="nt">${esc(n.sku)}</span><span class="ns">${esc(src)}</span></div>
+            <div class="nq"><b>${n.qty}</b><i>多出</i></div>
+            ${tr?"":`<button class="btn tiny" onclick="returnExtra('${v}','${n.itemId}','${esc(n.sku)}')">收回入庫</button>`}
+          </div>${tr?`<div class="bd" style="padding-top:0">
+            ${onCar.length?`<div class="lbl" style="margin-bottom:6px">有編號，勾選帶回來的是哪幾台（最多 ${n.qty} 台）</div>
+              <div class="chips" style="margin-bottom:8px">${onCar.map(u=>
+                `<button class="chip" aria-pressed="${sel.includes(u.id)}" onclick="exToggle('${key}','${u.id}',${n.qty})">${esc(u.no)}</button>`).join("")}</div>
+              <button class="btn tiny" ${sel.length?"":"disabled"} onclick="returnExtra('${v}','${n.itemId}','${esc(n.sku)}')">${
+                sel.length?`收回入庫（${sel.length} 台）`:"先勾編號"}</button>`
+            :`<div class="lbl">系統裡 ${v} 車上沒有這個品項的編號。多出來的這台還沒建檔或登記在別處，請到「出入庫」處理。</div>`}
+          </div>`:""}`;}).join("")}
+      </div>`;}).join("")}
+  </div>`;
+}
+function exToggle(key,id,max){
+  const a=exPick[key]=exPick[key]||[], i=a.indexOf(id);
+  if(i>=0) a.splice(i,1); else { if(a.length>=max) return toast(`盤點只多出 ${max} 個`); a.push(id); }
+  render();
+}
+async function returnExtra(v,itemId,name){
+  const key=v+"|"+itemId, units=trackedOf(itemId)?(exPick[key]||[]):null;
+  if(units&&!units.length) return toast("請先勾選要收回的編號");
+  await guard(async()=>{
+    const n=await rpc("mgr_return_extra",{p_token:token,p_region:REG,p_vehicle:v,p_item:itemId,
+      p_units:units});
+    delete exPick[key]; await reload(); render();
+    toast(`${v} 車 ${name} 收回 ${n} 個，已入庫`);
+  });
+}
+async function returnCar(v){
+  const ls=extraList().filter(n=>n.vehicle===v&&!trackedOf(n.itemId));
+  if(!confirm(`${v} 車多出的 ${ls.length} 項、共 ${ls.reduce((a,n)=>a+n.qty,0)} 件全部收回入庫？\n\n有編號的品項要另外勾，不包含在內。`)) return;
+  await guard(async()=>{
+    const n=await rpc("mgr_return_extra",{p_token:token,p_region:REG,p_vehicle:v});
+    await reload(); render();
+    toast(`${v} 車收回 ${n} 件，已入庫`);
+  });
 }
 /* 手動新增：收起來，要用才展開 */
 let rsOpen=false;
@@ -4246,6 +4314,13 @@ async function delMove(id){
     await reload(); render(); },"已刪除並還原庫存");
 }
 function zoom(rid,idx){lightbox={rid,idx};render();}
+/* 外勤盤點的單張照片看大圖（不走 render，避免打斷盤點畫面） */
+function shotZoom(src){
+  const d=document.createElement("div"); d.className="lb lbfull"; d.id="shotZoomBox";
+  d.innerHTML=`<div class="lbview"><img src="${src}" alt=""></div>
+    <div class="lbbar2"><button class="btn sm">關閉</button></div>`;
+  d.onclick=()=>d.remove(); document.body.appendChild(d);
+}
 function lbClose(){lightbox=null;render();}
 function lbStep(d){
   const r=S.records.find(x=>x.id===lightbox.rid); if(!r)return;
