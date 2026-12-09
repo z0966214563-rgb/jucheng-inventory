@@ -710,6 +710,12 @@ nav.tabs button .ic{position:relative;display:inline-block}
 .crow.low .cbd b{color:var(--bad)}
 .crow.none .cbd b{color:var(--faint);font-size:15px}
 .cbd i{display:block;font-style:normal;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cbd i.cplate{font-family:var(--mono);font-size:13px;color:var(--ink);letter-spacing:.4px;margin-top:1px}
+.cbd i.cno{font-family:var(--mono);font-size:12.5px;color:var(--ink);opacity:.8;letter-spacing:.3px}
+.cset{padding:12px 14px 14px;background:var(--bg2,#F4F6FA);border-top:1px solid var(--line2)}
+.cset .g2{margin-bottom:10px}
+.clr.base .cbd b{color:var(--muted)}
+.ktag.base{background:#E8ECF3;color:var(--ink)}
 .cbd b em{font-style:normal;font-size:12px;font-weight:600;color:var(--muted);margin-left:7px}
 .fpill.bad{background:var(--bad-bg);color:var(--bad);border-color:var(--bad-line)}
 .fpill.none{background:var(--sunk);color:var(--muted);border-color:var(--line)}
@@ -841,7 +847,7 @@ const BUCKET="fleet-photos";
 /* ===================== 版本檢查 ===================== */
 /* 改版步驟：APP_VER 加 1，上傳網頁，再把資料庫的 app_versions.min_ver 拉到同一個數字 */
 const APP_NAME="fleet";
-const APP_VER=13;
+const APP_VER=14;
 let UPGRADING=false;
 function verCheck(cfg){
   const need=(cfg&&cfg.min_ver)|0;
@@ -1008,7 +1014,7 @@ function applyState(st,urls){
   N.cardDels=(st.cardDels||[]).map(d=>({...d, photo:(urls||{})[d.photo]||null,
     photo2:(urls||{})[d.photo2]||null}));
   N.vehicles=(st.vehicles||[]).map(v=>({id:v.id,code:v.code,plate:v.plate||"",odo:v.odo,
-    lastSvc:v.lastSvc,next:v.next,interval:v.interval,used:v.used,card:v.card}));
+    lastSvc:v.lastSvc,next:v.next,interval:v.interval,used:v.used,card:v.card,cardNo:v.cardNo||""}));
   const U=urls||{};
   N.trips=(st.trips||[]).map(t=>{
     const ph={};
@@ -1427,7 +1433,8 @@ function switchRole(){ hdrMenu=false; editV=null;
 /* ===================== 出車登記 ===================== */
 const newDraft=()=>({person:"",crew:"",vehicle:"",odo:"",photos:{},
   uid:(Date.now().toString(36)+Math.random().toString(36).slice(2,7)), up:{}});
-const newCard=()=>({vehicle:"",kind:"spend",amount:"",balance:"",person:"",photo:null,photo2:null});
+const newCard=()=>({vehicle:"",kind:"spend",amount:"",balance:"",person:"",photo:null,photo2:null,date:"",time:""});
+let cSet=null;   /* 悠遊卡頁：正在設定哪一台（卡號、餘額） */
 let card=newCard(), cardResult=null;
 const CREWS=()=>(S&&S.crews)?S.crews:[];
 const cash=n=>(n==null||n==="")?"—":Number(n).toLocaleString("zh-TW");
@@ -1580,12 +1587,16 @@ function viewCardAdmin(){
         return `<div class="crow ${v.card==null?"none":lo?"low":""}">
           <span class="fcode">${esc(v.code)}</span>
           <span class="cbd"><b>${v.card==null?"未設定":"$"+cash(v.card)}</b>
-            <i>${v.plate?esc(v.plate)+"　·　":""}${last
-              ?`${last.date.slice(5).replace("-","/")} ${last.kind==="topup"?"儲值":"消費"} $${cash(last.amount)}　${esc(last.person)}`
+            ${v.plate?`<i class="cplate">${esc(v.plate)}</i>`:""}
+            ${v.cardNo?`<i class="cno">悠遊卡 ${esc(v.cardNo)}</i>`:""}
+            <i>${last
+              ?`${last.date.slice(5).replace("-","/")} ${cardKindTxt(last.kind)} $${cash(last.kind==="base"?last.balance:last.amount)}　${esc(last.person)}`
               :"還沒有紀錄"}</i></span>
           ${v.card==null?`<span class="fpill none">沒基準</span>`:lo?`<span class="fpill bad">去儲值</span>`:`<span class="fpill">夠用</span>`}
-          <button class="btn ghost tiny" onclick="setCVeh('${esc(v.code)}');document.getElementById('cardlog').scrollIntoView({behavior:'smooth'})">紀錄</button>
-        </div>`;}).join("")}</div>
+          <span class="cact" style="display:flex;flex-direction:column;gap:6px">
+            <button class="btn ghost tiny" onclick="setCVeh('${esc(v.code)}');document.getElementById('cardlog').scrollIntoView({behavior:'smooth'})">紀錄</button>
+            <button class="btn ghost tiny" aria-pressed="${cSet===v.code}" onclick="cSet=cSet==='${esc(v.code)}'?null:'${esc(v.code)}';render()">設定</button></span>
+        </div>${cSet===v.code?cardSetBox(v):""}`;}).join("")}</div>
       ${none.length?`<div class="foot"><span class="lbl">
         ${none.map(v=>esc(v.code)).join("、")} 還沒有餘額基準，第一次登記時把發票上的餘額一起填進去就會開始算</span></div>`:""}
     </div>
@@ -1609,18 +1620,18 @@ function viewCardAdmin(){
       const byV=cVeh?inR.filter(c=>c.vehicle===cVeh):inR;
       const isBad=c=>c.diff!=null&&c.diff!==0;
       const KINDS=[["all","全部",byV.length],
-                   ["spend","消費",byV.filter(c=>c.kind!=="topup").length],
+                   ["spend","消費",byV.filter(c=>c.kind==="spend").length],
                    ["topup","儲值",byV.filter(c=>c.kind==="topup").length],
                    ["bad","對不上",byV.filter(isBad).length]];
       const byK=cKind==="all"?byV
                :cKind==="bad"?byV.filter(isBad)
                :cKind==="topup"?byV.filter(c=>c.kind==="topup")
-               :byV.filter(c=>c.kind!=="topup");
+               :byV.filter(c=>c.kind==="spend");
       const q=cq.trim().toLowerCase();
       const mine=!q?byK:byK.filter(c=>[c.vehicle,plateOf(c.vehicle),c.person,c.note||"",
                                        String(c.amount),String(c.balance==null?"":c.balance)]
                                        .join(" ").toLowerCase().includes(q));
-      const sp=mine.filter(c=>c.kind!=="topup").reduce((a,c)=>a+c.amount,0);
+      const sp=mine.filter(c=>c.kind==="spend").reduce((a,c)=>a+c.amount,0);
       const tp=mine.filter(c=>c.kind==="topup").reduce((a,c)=>a+c.amount,0);
       return `<div class="card" id="cardlog"><div class="hd"><h2>使用紀錄${cVeh?`　·　${esc(cVeh)} 車`:""}</h2>
       <span class="lbl" style="margin-left:auto">保存近 6 個月</span></div>
@@ -1655,7 +1666,13 @@ function viewCardAdmin(){
         <div class="sup">儲值 <b>＋$${cash(tp)}</b></div>
       </div>
 
-      ${mine.length?`<div class="clog">${mine.map(c=>`<div class="clr ${c.kind==="topup"?"up":"dn"}${isBad(c)?" bad":""}">
+      ${mine.length?`<div class="clog">${mine.map(c=>c.kind==="base"?`<div class="clr base">
+          <span class="fcode sm">${esc(c.vehicle)}</span>
+          <span class="cbd"><b><span class="ktag base">${esc(c.note||"設定餘額")}</span>$${cash(c.balance)}</b>
+            <i>${c.date.slice(5).replace("-","/")} ${c.time||""}　·　${esc(c.person)}${
+              c.expected!=null&&c.expected!==c.balance?`　·　原本試算 $${cash(c.expected)}`:""}</i></span>
+          <span class="cact"><button class="btn ghost tiny" onclick="delCard('${c.id}')">刪</button></span>
+        </div>`:`<div class="clr ${c.kind==="topup"?"up":"dn"}${isBad(c)?" bad":""}">
           <span class="fcode sm">${esc(c.vehicle)}</span>
           <span class="cbd"><b><span class="ktag">${c.kind==="topup"?"儲值":"消費"}</span>${c.kind==="topup"?"＋":"−"}$${cash(c.amount)}</b>
             <i>${c.date.slice(5).replace("-","/")} ${c.time||""}　·　${esc(c.person)}${c.note?"　·　"+esc(c.note):""}</i>
@@ -1678,7 +1695,7 @@ function viewCardAdmin(){
           <td class="dcell num" style="font-size:12px">${d.date}<div class="lbl">${d.time||""}</div></td>
           <td class="num">${esc(d.vehicle)}</td>
           <td class="n num" style="font-weight:700;color:${d.kind==="topup"?"var(--ok,#1a7f4b)":"var(--ink)"}">
-            ${d.kind==="topup"?"+":"−"}${cash(d.amount)}</td>
+            ${d.kind==="base"?`<span style="font-size:11.5px;font-weight:600">設定</span> $${cash(d.balance)}`:(d.kind==="topup"?"+":"−")+cash(d.amount)}</td>
           <td style="font-size:12.5px">${esc(d.person)}
             <div class="lbl">${esc(d.by)} 於 ${d.at} 刪除</div></td>
           <td class="n">${d.photo?`<button class="btn ghost tiny" onclick="showDelPhoto('${d.id}')">發票${d.photo2?" 2":""}</button>`
@@ -1688,8 +1705,9 @@ function viewCardAdmin(){
 
     <div class="card"><div class="hd"><h2>補登一筆</h2></div>
       <div class="bd"><div class="lbl" style="line-height:1.8;margin-bottom:10px">
-        外勤忘了登、或你要幫忙補登，用下面的按鈕進登記畫面，記得填上實際登錄人的名字。</div>
-        <button class="btn block" onclick="tab='cardnew';render()">我要補登一筆</button></div></div>
+        外勤忘了登、或找到漏登的發票，用下面的按鈕進登記畫面，<b style="color:var(--ink)">日期、時間填發票上的</b>，
+        紀錄會插回那一天，之後每一筆的試算和差額都會自動重算。記得填上實際登錄人的名字。</div>
+        <button class="btn block" onclick="card.date=today();card.time=nowHM();tab='cardnew';render()">我要補登一筆</button></div></div>
 
     ${lightbox?lbHTML():""}
   </div>`;
@@ -1718,6 +1736,38 @@ async function delCard(id){
     await reload(); render(); },"已刪除，餘額已重算");
 }
 
+const cardKindTxt=k=>k==="topup"?"儲值":k==="base"?"設定餘額":"消費";
+/* 悠遊卡頁：某台車的卡號、設定／校正餘額 */
+function cardSetBox(v){
+  const has=(S.cards||[]).some(c=>c.vehicle===v.code&&c.kind!=="base");
+  return `<div class="cset">
+    <div class="g2">
+      <label class="f"><span class="lbl">悠遊卡卡號</span>
+        <input type="text" id="cs_no" inputmode="numeric" maxlength="20" value="${esc(v.cardNo||"")}" placeholder="卡片背面的號碼"></label>
+      <label class="f"><span class="lbl">${has?"校正目前餘額（選填）":"目前餘額"}</span>
+        <input type="number" id="cs_bal" inputmode="numeric" class="num" placeholder="${has?"不用校正就留空":"查到的餘額"}"></label>
+    </div>
+    <div class="lbl" style="line-height:1.7;margin-bottom:10px">${has
+      ?`填了餘額會留一筆「校正餘額」，之後從這個數字往下算。以前的紀錄都還在；查不出差在哪的時候才用。`
+      :`這台車還沒有紀錄，填上查到的餘額，之後外勤登記就從這個數字開始算。`}</div>
+    <div class="g2"><button class="btn" onclick="saveCardSet('${esc(v.code)}')">儲存</button>
+      <button class="btn ghost" onclick="cSet=null;render()">取消</button></div>
+  </div>`;
+}
+async function saveCardSet(code){
+  const g=id=>document.getElementById(id);
+  const no=(g("cs_no").value||"").replace(/\s/g,"");
+  const bs=(g("cs_bal").value||"").trim();
+  if(no&&!/^[0-9A-Za-z-]{4,20}$/.test(no)) return toast("卡號只能是數字");
+  const bal=bs===""?null:parseInt(bs,10);
+  if(bs!==""&&(isNaN(bal)||bal<0)) return toast("餘額請填 0 以上的數字");
+  if(bal!=null&&!confirm(`${code} 車餘額設為 $${cash(bal)}？\n\n會留一筆紀錄，之後從這個數字往下算。`)) return;
+  await guard(async()=>{
+    await rpc("fleet_card_setup",{p_token:token,p_region:REG,p_code:code,p_card_no:no,p_balance:bal});
+    cSet=null; await reload(); render();
+  },bal!=null?`${code} 車已設定，餘額 $${cash(bal)}`:`${code} 車卡號已儲存`);
+}
+const cardBack=()=>role==="admin"&&card.date&&card.date<today();
 function viewCardEntry(){
   const c=cardCalc();
   const prev=cardOf(card.vehicle);
@@ -1726,7 +1776,7 @@ function viewCardEntry(){
     ${cardResult?`<div class="card ${cardResult.low?"warnbox":""}"><div class="bd">
       <div style="font-weight:900;font-size:16px;margin-bottom:6px">已登記</div>
       <div class="lbl" style="line-height:1.9">
-        ${esc(cardResult.code)} 車　${cardResult.kind==="topup"?"儲值":"消費"} $${cash(cardResult.amount)}<br>
+        ${esc(cardResult.code)} 車　${cardResult.date?`補登 ${cardResult.date.slice(5).replace("-","/")}　`:""}${cardResult.kind==="topup"?"儲值":"消費"} $${cash(cardResult.amount)}<br>
         目前餘額 <b style="color:var(--ink);font-size:15px">$${cash(cardResult.balance)}</b>
         ${cardResult.diff!=null&&cardResult.diff!==0?`<br><span style="color:var(--alert);font-weight:700">
           ⚠ 單據餘額跟試算差 ${cardResult.diff>0?"+":""}${cardResult.diff} 元，請確認是不是漏登了哪一筆</span>`:""}
@@ -1750,6 +1800,17 @@ function viewCardEntry(){
             ${prev==null?`這台車還沒有餘額基準，<b style="color:var(--ink)">第一次請把發票上的餘額一起填</b>`
               :`上次餘額 <b style="color:${low?"var(--alert)":"var(--ink)"}">$${cash(prev)}</b>${low?"　餘額偏低":""}`}</div>`:""}
         </div>
+
+        ${role==="admin"?`<div class="pick">
+          <div class="pickT">消費／儲值的日期與時間（補登舊的就改成發票上的）</div>
+          <div class="g2" style="margin:0">
+            <input type="date" class="mvdate" style="width:100%" value="${esc(card.date||today())}" max="${today()}"
+              onchange="card.date=this.value;render()">
+            <input type="time" class="mvdate" style="width:100%" value="${esc(card.time||nowHM())}"
+              onchange="card.time=this.value"></div>
+          ${cardBack()?`<div class="lbl" style="margin-top:7px;line-height:1.7;color:var(--ink)">
+            這筆會插回 ${card.date.slice(5).replace("-","/")}，那天之後每一筆的試算、差額都會自動重算。</div>`:""}
+        </div>`:""}
 
         <div class="pick">
           <div class="pickT">② 這筆是</div>
@@ -1792,6 +1853,7 @@ function viewCardEntry(){
   </div>`;
 }
 function cardCalcBox(){
+  if(cardBack()) return `<div class="lbl" style="margin:2px 0 14px">補登舊日期：送出後系統會照日期重新試算，結果在悠遊卡紀錄看</div>`;
   const c=cardCalc();
   if(!c) return `<div class="lbl" style="margin:2px 0 14px">填了金額就會自動試算剩多少</div>`;
   const bad=c.diff!=null&&c.diff!==0;
@@ -1835,11 +1897,15 @@ async function submitCard(){
     setProgress("寫入紀錄…");
     const r=await rpc("fleet_card_submit",{p:{region:REG,code:card.vehicle,kind:card.kind,
       amount:amt,balance:card.balance===""?null:String(parseInt(card.balance,10)),
-      person:card.person.trim(),photo:path,photo2:path2,time:nowHM()}});
+      person:card.person.trim(),photo:path,photo2:path2,
+      date:role==="admin"?(card.date||today()):null,
+      time:role==="admin"?(card.time||nowHM()):nowHM(),
+      token:role==="admin"?token:null}});
     cardResult={code:card.vehicle,kind:card.kind,amount:amt,
-      balance:r.balance,diff:r.diff,low:r.low,low_at:r.low_at};
+      balance:r.balance,diff:r.diff,low:r.low,low_at:r.low_at,date:cardBack()?card.date:null};
     const keep=card.person;
-    card=newCard(); card.person=keep;
+    const keepD=role==="admin"?card.date:"";
+    card=newCard(); card.person=keep; if(keepD){ card.date=keepD; card.time=nowHM(); }
     if(role==="card"){ applyConfig(await rpc("fleet_config",{p_region:REG})); }
     else { await reload(); }
     setProgress(null); busy=false; window.scrollTo(0,0); render();
