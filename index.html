@@ -371,6 +371,19 @@ th.c-loc{color:var(--muted);background:#F7F8FA}
 .lbinfo{padding:12px 14px}
 .lbbar{display:flex;gap:8px;padding:0 14px 14px;justify-content:space-between}
 .req{color:var(--alert);font-size:12px;font-weight:700}
+body.busy button,body.busy .btn,body.busy .chip,body.busy label.upk{pointer-events:none}
+body.busy .okmodal button{pointer-events:auto}
+.busytip{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:9998;background:rgba(20,28,45,.88);color:#fff;
+  padding:14px 22px;border-radius:8px;font-size:15px;font-weight:700;box-shadow:0 8px 30px rgba(0,0,0,.25)}
+.okmodal{position:fixed;inset:0;z-index:9999;background:rgba(15,22,38,.55);display:flex;align-items:center;justify-content:center;padding:20px}
+.okm{background:#fff;border-radius:8px;width:100%;max-width:380px;padding:24px 20px 18px;text-align:center;box-shadow:0 12px 40px rgba(0,0,0,.3)}
+.okmic{width:58px;height:58px;border-radius:50%;background:#1E8E5A;color:#fff;font-size:32px;line-height:58px;margin:0 auto 10px;font-weight:800}
+.okm h3{margin:0 0 14px;font-size:21px;color:var(--ink)}
+.okm table{width:100%;border-collapse:collapse;margin-bottom:18px;text-align:left;font-size:15px}
+.okm th{width:30%;color:var(--muted);font-weight:600;padding:7px 8px;border-top:1px solid #EEF0F4;vertical-align:top}
+.okm td{padding:7px 8px;border-top:1px solid #EEF0F4;font-weight:700;color:var(--ink);word-break:break-all}
+.okmbtn{font-size:17px;padding:13px}
+.whlh{padding:6px 14px;background:#EEF1F6;font-size:12px;font-weight:800;color:var(--ink2,#3a4356);letter-spacing:.5px;border-bottom:1px solid var(--line2)}
 .phgrid{display:flex;flex-wrap:wrap;gap:8px}
 .phc{position:relative;width:96px;height:96px;border:1px solid var(--line);border-radius:3px;background:#fff;overflow:hidden;
   display:flex;align-items:center;justify-content:center}
@@ -1528,9 +1541,21 @@ async function softRefresh(){
 }
 document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible") softRefresh(); });
 window.addEventListener("focus",()=>softRefresh());
+/* 送出中：畫面上的按鈕全部暫停，避免慢的時候以為沒按到又按一次，送出兩筆 */
+let guardN=0, guardT=null;
+function guardBusy(on){
+  guardN=Math.max(0,guardN+(on?1:-1));
+  document.body.classList.toggle("busy",guardN>0);
+  clearTimeout(guardT);
+  if(guardN>0) guardT=setTimeout(()=>{ if(guardN>0){ document.querySelectorAll(".busytip").forEach(x=>x.remove());
+    const t=document.createElement("div"); t.className="busytip"; t.textContent="處理中，請稍候…"; document.body.appendChild(t);} },350);
+  else document.querySelectorAll(".busytip").forEach(x=>x.remove());
+}
 async function guard(fn,okMsg){
+  guardBusy(true);
   try{ await fn(); if(okMsg)toast(okMsg); }
   catch(e){ toast(e.message||"操作失敗"); }
+  finally{ guardBusy(false); }
 }
 /* ===================== 狀態 ===================== */
 let S=null, role=null, tab="count", curPkg=null, draft=null, toastT=null;
@@ -1724,6 +1749,20 @@ function dropResume(){
 document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="hidden") saveDraftNow(true); });
 window.addEventListener("pagehide",()=>saveDraftNow(true));
 
+/* 送出成功的大視窗：要按「確認」才會關，確定有看到 */
+function okModal(title,rows){
+  document.querySelectorAll(".okmodal").forEach(x=>x.remove());
+  const d=document.createElement("div"); d.className="okmodal"; d.setAttribute("role","dialog"); d.setAttribute("aria-modal","true");
+  d.innerHTML=`<div class="okm">
+    <div class="okmic">✓</div><h3>${esc(title)}</h3>
+    <table>${rows.filter(Boolean).map(r=>`<tr><th>${esc(r[0])}</th><td>${esc(r[1])}</td></tr>`).join("")}</table>
+    <button class="btn block amber okmbtn">確認</button></div>`;
+  const close=()=>{ d.remove(); document.removeEventListener("keydown",key); };
+  const key=e=>{ if(e.key==="Enter"||e.key==="Escape"){ e.preventDefault(); close(); } };
+  d.querySelector(".okmbtn").onclick=close;
+  document.addEventListener("keydown",key);
+  document.body.appendChild(d); d.querySelector(".okmbtn").focus();
+}
 function toast(m){document.querySelectorAll(".toast").forEach(t=>t.remove());
   const e=document.createElement("div");e.className="toast";e.textContent=m;document.body.appendChild(e);
   clearTimeout(toastT);toastT=setTimeout(()=>e.remove(),2600);}
@@ -3906,7 +3945,7 @@ function moveFormHTML(){
         ${umPick&&!nPick?`<div class="err">請勾選是哪幾台要調動</div>`:""}
         ${after<0?`<div class="err">倉庫不足，不能出這麼多</div>`:""}
         ${after>=0&&after<S.safety[mv.sku]?`<div class="err">倉庫會低於安全庫存 ${S.safety[mv.sku]}</div>`:""}</div>
-      <button class="btn block" ${bad?"disabled":""} onclick="submitMove()">確認登錄</button>
+      <button class="btn block" ${bad||mvSending?"disabled":""} onclick="submitMove()">${mvSending?"送出中…":"確認登錄"}</button>
     </div></div>`;
 }
 function moveLogHTML(){
@@ -4073,7 +4112,9 @@ function setMv(k,v){
   if(!mv.sku)mv.sku=ALLSKU()[0]||"";
   render();
 }
+let mvSending=false;
 async function submitMove(){
+  if(mvSending) return;          // 已經在送了，再按不算
   const d=rdef(), v=mv.vehicle||VEH()[0];
   const it=itemOf(mv.sku); if(!it)return toast("請選擇品項");
   const um=mvUnitMode(), umPick=(um==="pick"||um==="back");
@@ -4089,17 +4130,23 @@ async function submitMove(){
     const taken=manual.find(x=>UNITS().some(u=>u.no===x));
     if(taken) return toast(`編號「${taken}」已經有人用了`);
   }
-  await guard(async()=>{
+  mvSending=true; render();
+  try{ await guard(async()=>{
     await rpc("mgr_move",{p_token:token,p_item:it.id,p_type:mv.type,p_reason:mv.reason,
       p_qty:q,p_vehicle:d.needV?v:null,p_note:mv.note.trim(),
       p_loss:null,p_units:umPick?picked:manual});
     const nm=mv.sku, nos=umPick?picked.map(id=>{
       const u=UNITS().find(x=>x.id===id); return u?u.no:"";}).filter(Boolean).join("、"):"";
+    const typ=mv.type, rsn=mv.reason, note=mv.note.trim();
     mv.qty=1; mv.note=""; mv.nos=null; mvClearUnits(); ISO=null;
     await reload(); render();
-    toast(nos?`${nm} ${mv.reason}：${nos}，倉庫剩 ${S.warehouse[nm]}`
-             :`${nm} ${mv.reason} ${q}，倉庫剩 ${S.warehouse[nm]}`);
-  });
+    okModal(typ==="in"?"入庫成功":"出庫成功",[
+      ["品項",nm],["原因",rsn],
+      nos?["編號",nos]:["數量",`${typ==="in"?"＋":"−"}${q}`],
+      d.needV?["車輛",`${v} 車`]:null,
+      note?["備註",note]:null,
+      ["倉庫現在",`${S.warehouse[nm]}`]]);
+  }); } finally { mvSending=false; render(); }
 }
 async function fulfillItem(veh,itemId,name){
   await guard(async()=>{
@@ -4609,19 +4656,29 @@ async function whStart(){
     const d=await rpc("wh_open",{p_token:token,p_region:REG});
     whForm={person:d.person,today:d.today,items:d.items||[],units:d.units||[],
             last:d.last||null,val:{},chk:{},note:"",q:""};
-    (whForm.units||[]).forEach(u=>whForm.chk[u.id]=true);   // 預設都在，沒看到的才取消勾
+    // 有編號的預設不勾：看到一台勾一台；沒勾的送出時再問是「沒看到」還是「這次沒盤」
   }catch(e){ toast(e.message||"打不開盤點表"); }
   whBusy=false; window.scrollTo(0,0); render();
 }
 function whSet(id,v){ const n=v.trim(); if(n==="") delete whForm.val[id]; else whForm.val[id]=n; whCount(); }
 function whToggle(id){ whForm.chk[id]=!whForm.chk[id]; render(); }
+/* 數量品項和有編號的儀器排在同一張表，照擺放位置走一圈就盤完 */
+function whRows(items,units){
+  const byItem={};
+  units.forEach(u=>{ (byItem[u.item_name]=byItem[u.item_name]||[]).push(u); });
+  const rows=items.map((it,i)=>({t:"q",loc:it.loc||"未設定",name:it.name,it,i}));
+  Object.keys(byItem).forEach(nm=>rows.push({t:"u",loc:whLocOf(nm),name:nm,units:byItem[nm],i:1e6}));
+  return rows.sort((a,b)=>{ const d=locRank(a.loc)-locRank(b.loc); if(d) return d;
+    if(a.loc!==b.loc) return a.loc.localeCompare(b.loc,"zh-Hant");
+    return a.t===b.t&&a.t==="q"?a.i-b.i:a.name.localeCompare(b.name,"zh-Hant"); });
+}
 function whSetQ(v){ whForm.q=v; }
 function whCount(){
   const el=document.getElementById("whprog"); if(!el) return;
   el.textContent=whDone()+" / "+(whForm.items.length+whForm.units.length);
 }
 function whDone(){
-  return Object.keys(whForm.val).length + whForm.units.length;
+  return Object.keys(whForm.val).length + whForm.units.filter(u=>whForm.chk[u.id]).length;
 }
 function whDiffs(){
   const out=[];
@@ -4695,10 +4752,6 @@ function viewWHForm(){
   const units=q?f.units.filter(u=>(u.no+" "+u.item_name).toLowerCase().indexOf(q)>=0):f.units;
   const miss=whMiss().length, diffs=whDiffs().length;
 
-  // 編號依品項分組
-  const byItem={};
-  units.forEach(u=>{ (byItem[u.item_name]=byItem[u.item_name]||[]).push(u); });
-
   return `<div class="wrap wide">
     <div class="pgtop2">
       <button class="pgback" onclick="whCancel()">←</button>
@@ -4716,32 +4769,24 @@ function viewWHForm(){
       oncompositionstart="lsComposing=true" oncompositionend="lsComposing=false;liveSearch(this,'whsearch',whSetQ)"
       oninput="liveSearch(this,'whsearch',whSetQ)"></div>
 
-    ${f.units.length?`<div class="card"><div class="hd"><h2>有編號的（打勾＝有看到）</h2>
-      <span class="lbl" style="margin-left:auto">${f.units.length} 台${miss?`　·　${miss} 台沒勾`:""}</span></div>
+    <div class="card"><div class="hd"><h2>照擺放位置盤</h2>
+      <span class="lbl" style="margin-left:auto">數量 ${Object.keys(f.val).length} / ${f.items.length}${
+        f.units.length?`　·　編號 ${f.units.length-miss} / ${f.units.length} 台`:""}${diffs?`　·　${diffs} 項不符`:""}</span></div>
+      ${f.units.length?`<div class="bd" style="padding:9px 14px;border-bottom:1px solid var(--line2)"><span class="lbl">
+        有編號的儀器跟數量品項排在一起：<b style="color:var(--ink)">看到哪一台就勾哪一台</b>。沒勾的，送出時會問你是真的沒看到還是這次沒盤。</span></div>`:""}
       <div class="bd nopad">
-        ${Object.keys(byItem).sort((a,b)=>{
-            const la=whLocOf(a), lb=whLocOf(b), d=locRank(la)-locRank(lb);
-            return d!==0?d:a.localeCompare(b,"zh-Hant");}).map(nm=>`
-          <div class="whgrp"><span class="whloc">${esc(whLocOf(nm)==="未設定"?"—":whLocOf(nm))}</span>${esc(nm)}
-            <span class="lbl" style="margin-left:auto">${byItem[nm].length} 台</span></div>
-          ${byItem[nm].map(u=>`<label class="upk ${f.chk[u.id]?"on":""}" style="margin:0;border-radius:0;border-left:0;border-right:0;border-top:0">
-            <input type="checkbox" ${f.chk[u.id]?"checked":""} onchange="whToggle('${u.id}')">
-            <span class="uno">${esc(u.no)}</span>
-            <span class="ulbl">${esc([u.brand,u.spec].filter(Boolean).join(" ")||"—")}</span>
-          </label>`).join("")}`).join("")}
-      </div>
-      ${miss?`<div class="bd" style="border-top:1px solid var(--line2)">
-        <div class="err" style="margin:0">沒勾到的 ${miss} 台送出後會標成「遺失待查」，之後找到可以在庫存頁復原。</div>
-      </div>`:""}</div>`:""}
-
-    <div class="card"><div class="hd"><h2>填數量</h2>
-      <span class="lbl" style="margin-left:auto">${Object.keys(f.val).length} / ${f.items.length} 已填${
-        diffs?`　·　${diffs} 項不符`:""}</span></div>
-      <div class="bd nopad">
-        ${items.map(it=>{
-          const v=f.val[it.id];
+        ${(()=>{ let lastLoc=null; return whRows(items,units).map(r=>{
+          const head=r.loc!==lastLoc?`<div class="whlh">${esc(r.loc==="未設定"?"未設定位置":r.loc)}</div>`:""; lastLoc=r.loc;
+          if(r.t==="u") return head+`<div class="whgrp"><span class="whloc">${esc(r.loc==="未設定"?"—":r.loc)}</span>${esc(r.name)}
+              <span class="lbl" style="margin-left:auto">${r.units.filter(u=>f.chk[u.id]).length} / ${r.units.length} 台</span></div>
+            ${r.units.map(u=>`<label class="upk ${f.chk[u.id]?"on":""}" style="margin:0;border-radius:0;border-left:0;border-right:0;border-top:0">
+              <input type="checkbox" ${f.chk[u.id]?"checked":""} onchange="whToggle('${u.id}')">
+              <span class="uno">${esc(u.no)}</span>
+              <span class="ulbl">${esc([u.brand,u.spec].filter(Boolean).join(" ")||"—")}</span>
+            </label>`).join("")}`;
+          const it=r.it, v=f.val[it.id];
           const d=v===undefined?null:(parseInt(v)||0)-it.book;
-          return `<div class="whrow ${d!==null&&d!==0?"diff":""}">
+          return head+`<div class="whrow ${d!==null&&d!==0?"diff":""}">
             <span class="whloc">${esc(it.loc==="未設定"?"—":it.loc)}</span>
             <span class="whnm">${esc(it.name)}${itemTags(it.name)}</span>
             <input type="number" min="0" inputmode="numeric" class="whin" value="${v===undefined?"":esc(v)}"
@@ -4749,7 +4794,7 @@ function viewWHForm(){
             <span class="whd">${d===null?`<i>系統 ${it.book}</i>`
               :d===0?`<em class="ok">相符</em>`
               :`<em class="${d>0?"up":"dn"}">${d>0?"＋":""}${d}</em>`}</span>
-          </div>`;}).join("")||`<div class="bd"><span class="lbl">找不到符合的品項</span></div>`}
+          </div>`;}).join(""); })()||`<div class="bd"><span class="lbl">找不到符合的品項</span></div>`}
       </div></div>
 
     <div class="card"><div class="bd">
@@ -4763,20 +4808,29 @@ function viewWHForm(){
 }
 
 async function whCancel(){
-  if(Object.keys(whForm.val).length||whMiss().length){
+  if(Object.keys(whForm.val).length||whForm.units.some(u=>whForm.chk[u.id])){
     if(!confirm("要放棄這次盤點嗎？已經填的數字不會存起來。")) return;
   }
   whForm=null; render();
 }
 async function whSubmit(){
   const f=whForm;
-  const diffs=whDiffs(), miss=whMiss();
-  const filled=Object.keys(f.val).length;
-  if(!filled && !miss.length){
-    return toast("還沒填任何數量，也沒有取消勾選任何編號");
+  const diffs=whDiffs();
+  let miss=whMiss();
+  const filled=Object.keys(f.val).length, seen=f.units.length-miss.length;
+  if(!filled && !seen){
+    return toast("還沒填任何數量，也還沒勾任何編號");
+  }
+  // 沒勾的：真的沒看到 → 遺失待查；這次沒盤 → 不處理
+  let lostIt=false;
+  if(miss.length){
+    lostIt=confirm(`還有 ${miss.length} 台編號沒打勾：\n`
+      +miss.slice(0,8).map(u=>`　${u.no}　${u.item_name}`).join("\n")+(miss.length>8?`\n　…等 ${miss.length} 台`:"")
+      +`\n\n這些是「找過了，真的沒看到」嗎？\n\n確定＝標成「遺失待查」\n取消＝這次沒盤這些，先不處理`);
+    if(!lostIt) miss=[];
   }
   let msg=`這次盤了 ${filled} 項數量`;
-  if(f.units.length) msg+=`、${f.units.length} 台編號`;
+  if(f.units.length) msg+=`、勾到 ${seen} 台編號`;
   msg+="。\n\n";
   if(diffs.length){
     msg+=`數量對不上 ${diffs.length} 項，會自動產生盤盈／盤虧紀錄：\n`;
@@ -4798,7 +4852,7 @@ async function whSubmit(){
     await rpc("wh_submit",{p_token:token,p:{
       region:REG, note:(f.note||"").trim(),
       lines:f.items.map(it=>({id:it.id,actual:f.val[it.id]===undefined?null:String(f.val[it.id])})),
-      units:f.units.map(u=>({id:u.id,found:!!f.chk[u.id]}))
+      units:f.units.filter(u=>f.chk[u.id]||lostIt).map(u=>({id:u.id,found:!!f.chk[u.id]}))
     }});
     whForm=null; WH=null; ISO=null;
     await reload(); await whLoad(); render();
