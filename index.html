@@ -1347,7 +1347,7 @@ function blankState(){
   return {warehouse:{},safety:{},onCar:{},records:[],moves:[],manual:[],units:[],
           vehiclesAll:[],vehicleOn:{},vehicleNote:{},vehicleUnits:{},vehicleLend:{},vehicleSrc:{},toolOwner:"",
           items:[],rows:[],pkgs:[],vehicles:[],admins:[],alias:{},price:{},photoMode:"pkg",photoPx:1280,
-          amItems:[],amIds:[],amRows:[],needs:[],extras:[],locs:[]};
+          amItems:[],amIds:[],amRows:[],needs:[],extras:[],skips:[],locs:[]};
 }
 function applyConfig(cfg){
   S=S||blankState();
@@ -1495,6 +1495,8 @@ async function applyState(st,urls){
   N.amItems=[...new Set(N.amIds.map(x=>x.name))];
   N.needs=(st.needs||[]).map(n=>({vehicle:n.vehicle,sku:n.item,itemId:n.item_id,
     qty:n.qty,kind:n.kind,done:n.done,date:n.date,session:n.session}));
+  N.skips=(st.skips||[]).map(n=>({id:n.id,vehicle:n.vehicle,sku:n.item,itemId:n.item_id,kind:n.kind,
+    qty:n.qty,reason:n.reason||"",person:n.person||"",at:n.at}));
   N.extras=(st.extras||[]).map(n=>({vehicle:n.vehicle,sku:n.item,itemId:n.item_id,
     qty:n.qty,date:n.date,session:n.session}));
   N.manual=(st.manual||[]).map(x=>({id:x.id,vehicle:x.vehicle,sku:x.item,itemId:x.item_id,
@@ -2882,6 +2884,7 @@ function viewRestock(){
       <b>沒有待補料</b>
       所有車都是滿的。外勤盤到短缺之後，這裡會自動出現。</div></div>
     ${extraCard()}
+    ${skipCard()}
     ${rsBox()}
     ${buyCard(low)}
   </div>`;
@@ -2917,7 +2920,8 @@ function viewRestock(){
             <div class="nw ${lack?"bad":""}"><b>${h}</b><i>倉庫</i></div>
             <button class="btn ${can?"amber":"ghost"} tiny" ${can?"":"disabled"}
               onclick="fulfillItem('${v}','${n.itemId}','${esc(n.sku)}')">${can?"補":"無貨"}</button>
-            ${n.auto?"":`<button class="btn ghost tiny" onclick="delManual('${n.id}')">刪</button>`}
+            ${n.auto?`<button class="btn ghost tiny" onclick="skipNeed('${v}','${n.itemId}','${esc(n.sku)}','need',${n.qty})">不用補</button>`
+              :`<button class="btn ghost tiny" onclick="delManual('${n.id}')">刪</button>`}
           </div>`;}).join("")}</div></div>`;}).join("")}
 
     ${extraCard()}
@@ -2929,6 +2933,7 @@ function viewRestock(){
         上面全部確認過再按。按下去等於把這 ${total} 件從倉庫出庫到各車。</div>
     </div></div>
 
+    ${skipCard()}
     ${buyCard(low)}
     <div style="height:16px"></div>
   </div>`;
@@ -2958,6 +2963,7 @@ function extraCard(){
             <div class="nbd"><span class="nt">${esc(n.sku)}</span><span class="ns">${esc(src)}</span></div>
             <div class="nq"><b>${n.qty}</b><i>多出</i></div>
             ${tr?"":`<button class="btn tiny" onclick="returnExtra('${v}','${n.itemId}','${esc(n.sku)}')">收回入庫</button>`}
+            <button class="btn ghost tiny" onclick="skipNeed('${v}','${n.itemId}','${esc(n.sku)}','extra',${n.qty})">不用收</button>
           </div>${tr?`<div class="bd" style="padding-top:0">
             ${onCar.length?`<div class="lbl" style="margin-bottom:6px">有編號，勾選帶回來的是哪幾台（最多 ${n.qty} 台）</div>
               <div class="chips" style="margin-bottom:8px">${onCar.map(u=>
@@ -2968,6 +2974,34 @@ function extraCard(){
           </div>`:""}`;}).join("")}
       </div>`;}).join("")}
   </div>`;
+}
+/* ---- 取消待補／待收回（盤錯、後來找到了）：倉庫不動，留紀錄，可復原 ---- */
+async function skipNeed(v,itemId,name,kind,qty){
+  const what=kind==="extra"?"待收回":"待補料";
+  const r=prompt(`${v} 車「${name}」${qty} 個，從${what}拿掉？\n倉庫數量不會變動。\n\n原因（可改）：`,
+    kind==="extra"?"盤點盤錯，實際沒有多":"找到了，盤點盤錯");
+  if(r===null) return;
+  await guard(async()=>{
+    const n=await rpc("mgr_need_skip",{p_token:token,p_region:REG,p_vehicle:v,p_item:itemId,p_kind:kind,p_reason:r.trim()});
+    await reload(); render();
+    toast(`${v} 車 ${name} ${n} 個已從${what}拿掉`);
+  });
+}
+async function unskipNeed(id){
+  const k=(S.skips||[]).find(x=>x.id===id); if(!k) return;
+  if(!confirm(`復原 ${k.vehicle} 車「${k.sku}」${k.qty} 個，放回${k.kind==="extra"?"待收回":"待補料"}？`)) return;
+  await guard(async()=>{ await rpc("mgr_need_unskip",{p_token:token,p_id:id}); await reload(); render(); },"已復原");
+}
+function skipCard(){
+  const ks=(S.skips||[]).filter(k=>VEH().indexOf(k.vehicle)>=0); if(!ks.length) return "";
+  const when=t=>{ const d=new Date(t); return isNaN(d)?"":`${d.getMonth()+1}/${d.getDate()} ${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`; };
+  return `<details class="card" id="skipCard"><summary class="hd" style="cursor:pointer"><h2 style="font-size:14px">最近取消的待補料／待收回</h2>
+      <span class="lbl" style="margin-left:auto">近 14 天 · ${ks.length} 筆</span></summary>
+    <div class="bd nopad">${ks.map(k=>`<div class="nrow">
+      <div class="nbd"><span class="nt">${esc(k.vehicle)} 車　${esc(k.sku)}　${k.kind==="extra"?"不用收":"不用補"} ${k.qty} 個</span>
+        <span class="ns">${esc(when(k.at))}　${esc(k.person)}${k.reason?"　·　"+esc(k.reason):""}</span></div>
+      <button class="btn ghost tiny" onclick="unskipNeed('${k.id}')">復原</button>
+    </div>`).join("")}</div></details>`;
 }
 function exToggle(key,id,max){
   const a=exPick[key]=exPick[key]||[], i=a.indexOf(id);
