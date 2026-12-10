@@ -833,6 +833,9 @@ select{padding-right:30px!important;text-overflow:ellipsis}
 }
 /* 車號按鈕不要被擠窄 */
 .vehchips .chip.veh{flex:none}
+body.busy button,body.busy .btn,body.busy .chip{pointer-events:none}
+.busytip{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:9998;background:rgba(20,28,45,.88);color:#fff;
+  padding:14px 22px;border-radius:8px;font-size:15px;font-weight:700;box-shadow:0 8px 30px rgba(0,0,0,.25)}
 </style>
 
 <header class="top" id="hdr"></header>
@@ -1048,9 +1051,21 @@ async function reload(){
   (st.cardDels||[]).forEach(d=>{ if(d.photo) paths.push(d.photo); if(d.photo2) paths.push(d.photo2); });
   applyState(st,await signUrls(paths));
 }
+/* 送出中：畫面上的按鈕全部暫停，避免慢的時候以為沒按到又按一次，送出兩筆 */
+let guardN=0, guardT=null;
+function guardBusy(on){
+  guardN=Math.max(0,guardN+(on?1:-1));
+  document.body.classList.toggle("busy",guardN>0);
+  clearTimeout(guardT);
+  if(guardN>0) guardT=setTimeout(()=>{ if(guardN>0){ document.querySelectorAll(".busytip").forEach(x=>x.remove());
+    const t=document.createElement("div"); t.className="busytip"; t.textContent="處理中，請稍候…"; document.body.appendChild(t);} },350);
+  else document.querySelectorAll(".busytip").forEach(x=>x.remove());
+}
 async function guard(fn,okMsg){
+  guardBusy(true);
   try{ await fn(); if(okMsg)toast(okMsg); }
   catch(e){ toast(e.message||"操作失敗"); }
+  finally{ guardBusy(false); }
 }
 
 /* ===================== 狀態 ===================== */
