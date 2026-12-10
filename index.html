@@ -371,6 +371,17 @@ th.c-loc{color:var(--muted);background:#F7F8FA}
 .lbinfo{padding:12px 14px}
 .lbbar{display:flex;gap:8px;padding:0 14px 14px;justify-content:space-between}
 .req{color:var(--alert);font-size:12px;font-weight:700}
+.phgrid{display:flex;flex-wrap:wrap;gap:8px}
+.phc{position:relative;width:96px;height:96px;border:1px solid var(--line);border-radius:3px;background:#fff;overflow:hidden;
+  display:flex;align-items:center;justify-content:center}
+.phc img{width:100%;height:100%;object-fit:cover;cursor:zoom-in}
+.phgrid.big .phc{width:132px;height:132px}
+.phx{position:absolute;top:3px;right:3px;width:24px;height:24px;border-radius:50%;border:0;background:rgba(20,28,45,.72);
+  color:#fff;font-size:12px;line-height:24px;padding:0;cursor:pointer}
+.phadd{width:96px;height:96px;border:1px dashed var(--line);border-radius:3px;background:#F7F8FA;color:var(--muted);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:20px;cursor:pointer}
+.phadd span{font-size:12px}
+.phgrid.big .phadd{width:132px;height:132px}
 .okn{display:inline-block;min-width:18px;padding:0 5px;border-radius:9px;background:var(--alert);color:#fff;font-size:11px;line-height:18px;text-align:center;font-weight:800}
 .okt{border:1px solid var(--line);border-radius:3px;overflow:hidden}
 .okr{display:flex;align-items:center;gap:10px;padding:10px 12px;border-top:1px solid var(--line2,#EDF0F4);background:#fff}
@@ -1101,6 +1112,8 @@ table.pf.rec th{width:28%;text-align:left;padding-left:8px}
 table.pf.rec td{text-align:left;padding-left:8px}
 .recph{margin-top:10px;text-align:center}
 .recph img{max-width:100%;max-height:120mm;object-fit:contain;border:1px solid #999}
+.recph.many{display:grid;grid-template-columns:1fr 1fr;gap:4mm}
+.recph.many img{width:100%;max-height:75mm;break-inside:avoid}
 .okbox{margin-top:14px;display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:11px 12px;
   border:1.5px solid var(--line);border-radius:var(--r2);background:var(--sunk)}
 .okbox.done{background:#EEF8F1;border-color:#9BC9A8}
@@ -1173,7 +1186,7 @@ const SB_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZ
 /* ===================== 版本檢查 ===================== */
 /* 改版步驟：APP_VER 加 1，上傳網頁，再把資料庫的 app_versions.min_ver 拉到同一個數字 */
 const APP_NAME="inventory";
-const APP_VER=31;
+const APP_VER=32;
 let UPGRADING=false;
 function verCheck(cfg){
   const need=(cfg&&cfg.min_ver)|0;
@@ -5429,8 +5442,8 @@ async function isoLoad(){
   const ps=[];
   (ISO.equipment||[]).forEach(e=>{if(e.cert_photo)ps.push(e.cert_photo);
     (e.docs||[]).forEach(d=>{ if(d.p) ps.push(d.p); });});
-  (ISO.cals||[]).forEach(c=>{if(c.photo)ps.push(c.photo);});
-  (ISO.fixes||[]).forEach(f=>{if(f.photo)ps.push(f.photo);});
+  (ISO.cals||[]).forEach(c=>photosOf(c).forEach(x=>ps.push(x)));
+  (ISO.fixes||[]).forEach(f=>photosOf(f).forEach(x=>ps.push(x)));
   (ISO.stops||[]).forEach(s=>{if(s.tag_photo)ps.push(s.tag_photo);});
   const pf=[];
   (ISO.logs||[]).forEach(l=>{ if(l.photo) (l.bucket==="fleet"?pf:ps).push(l.photo); });
@@ -5735,6 +5748,61 @@ async function isoUp(slot,dir){
   if(!eqPhoto||!eqPhoto[slot]) return null;
   const p=`${slugOf(REG)}/iso/${dir}/${Date.now()}-${Math.random().toString(36).slice(2,7)}.jpg`;
   return await uploadPhoto(p,eqPhoto[slot]);
+}
+/* 校驗、修護紀錄：多張照片（最多 10 張） */
+const PH_MAX=10;
+const photosOf=r=>r?((Array.isArray(r.photos)&&r.photos.length)?r.photos:(r.photo?[r.photo]:[])):[];
+function isoShots(inp,slot){
+  const fs=[...(inp.files||[])]; if(!fs.length) return;
+  eqPhoto=eqPhoto||{}; const a=eqPhoto[slot]=Array.isArray(eqPhoto[slot])?eqPhoto[slot]:[];
+  const room=PH_MAX-a.length;
+  if(room<=0) return toast(`最多 ${PH_MAX} 張`);
+  if(fs.length>room) toast(`最多 ${PH_MAX} 張，只加入前 ${room} 張`);
+  fs.slice(0,room).forEach(f=>shrinkBig(f,d=>{ a.push(d); render(); }));
+  inp.value="";
+}
+async function isoUpMany(slot,dir){
+  const a=(eqPhoto&&Array.isArray(eqPhoto[slot]))?eqPhoto[slot]:[], out=[];
+  for(const d of a){
+    const p=`${slugOf(REG)}/iso/${dir}/${Date.now()}-${Math.random().toString(36).slice(2,7)}.jpg`;
+    out.push(await uploadPhoto(p,d));
+  }
+  return out;
+}
+function shotsBox(slot,label){
+  const a=(eqPhoto&&Array.isArray(eqPhoto[slot]))?eqPhoto[slot]:[];
+  return `<div class="f"><span class="lbl">${label}<span style="font-weight:400">（可多張，最多 ${PH_MAX} 張${a.length?`，已選 ${a.length} 張`:""}）</span></span>
+    <div class="phgrid">
+      ${a.map((d,i)=>`<div class="phc"><img src="${d}" alt="第 ${i+1} 張">
+        <button type="button" class="phx" aria-label="拿掉第 ${i+1} 張" onclick="eqPhoto['${slot}'].splice(${i},1);render()">✕</button></div>`).join("")}
+      ${a.length<PH_MAX?`<label class="phadd">📷<span>${a.length?"再加":"拍照或選檔"}</span>
+        <input type="file" accept="image/*" multiple class="hide" onchange="isoShots(this,'${slot}')"></label>`:""}
+    </div></div>`;
+}
+/* 紀錄詳細頁：照片可以再加、再刪（確認過就鎖住） */
+let recPhBusy=false;
+async function recPhAdd(inp){
+  const fs=[...(inp.files||[])]; inp.value=""; if(!fs.length||!recOpen) return;
+  const {t,id}=recOpen, r=recGet(t,id); const room=PH_MAX-photosOf(r).length;
+  if(room<=0) return toast(`一筆紀錄最多 ${PH_MAX} 張照片`);
+  if(fs.length>room) toast(`最多 ${PH_MAX} 張，只加入前 ${room} 張`);
+  recPhBusy=true; render();
+  try{
+    await guard(async()=>{
+      for(const f of fs.slice(0,room)){
+        const d=await new Promise(ok=>shrinkBig(f,ok));
+        const p=`${slugOf(REG)}/iso/${t}/${Date.now()}-${Math.random().toString(36).slice(2,7)}.jpg`;
+        const path=await uploadPhoto(p,d);
+        await rpc("rec_photo",{p_token:token,p_kind:t,p_id:id,p_add:path});
+      }
+      await isoLoad();
+    },"照片已加入");
+  } finally { recPhBusy=false; render(); }
+}
+function recPhDel(path){
+  if(!recOpen||!confirm("拿掉這張照片？")) return;
+  const {t,id}=recOpen;
+  isoDo(()=>rpc("rec_photo",{p_token:token,p_kind:t,p_id:id,p_del:path}),"已拿掉照片");
 }
 function shotBox(slot,label){
   const has=eqPhoto&&eqPhoto[slot];
@@ -6134,7 +6202,7 @@ function calBody(){
         <label class="f"><span class="lbl">校驗人員</span>
           <input type="text" value="${esc(C.person)}" oninput="setCal('person',this.value)"></label>
       </div>
-      ${shotBox("cal",C.way==="in"?"校驗照片（兩台讀值並排）":"校驗報告")}
+      ${shotsBox("cal",C.way==="in"?"校驗照片（兩台讀值並排）":"校驗報告")}
       <button class="btn amber block" onclick="calSave()">儲存</button>
     </div></div>`;
 }
@@ -6145,8 +6213,9 @@ async function calSave(){
   if(["fix","scrap"].includes(C.result)&&!String(C.impact||"").trim())
     return toast("判定不合格，請填「對先前量測結果的影響評估」");
   await isoDo(async()=>{
-    const ph=await isoUp("cal","cal");
-    await rpc("eq_cal_add",{p_token:token,p:Object.assign({},C,{doc_no:""},ph?{photo:ph}:{})});
+    const ph=await isoUpMany("cal","cal");
+    const nid=await rpc("eq_cal_add",{p_token:token,p:Object.assign({},C,{doc_no:""},ph.length?{photo:ph[0]}:{})});
+    for(const x of ph.slice(1)) await rpc("rec_photo",{p_token:token,p_kind:"cal",p_id:nid,p_add:x});
     calNew=null; eqPhoto=null;
   },"已新增校驗紀錄");
 }
@@ -6182,7 +6251,7 @@ function fixBody(){
         <textarea rows="3" oninput="setFix('content',this.value)">${esc(F.content)}</textarea></label>
       <label class="f"><span class="lbl">維護人</span>
         <input type="text" value="${esc(F.person)}" oninput="setFix('person',this.value)"></label>
-      ${shotBox("fix","照片")}
+      ${shotsBox("fix","照片")}
       <div class="note">這一筆會同步寫進這台儀器所在的設備履歷卡（${esc(locName(e.loc_code))}），不用重複填。
         ${e.status==="fix"&&(e.kind||"meas")==="meas"&&e.cal_type!=="none"?"<br><b>修好之後，請再新增一筆校驗紀錄，合格就會自動恢復使用。</b>":""}</div>
       <button class="btn amber block" onclick="fixSave()">儲存</button>
@@ -6190,8 +6259,9 @@ function fixBody(){
 }
 async function fixSave(){ const F=fixNew; if(!F)return;
   if(!F.content.trim()) return toast("請填修護內容");
-  await isoDo(async()=>{ const ph=await isoUp("fix","fix");
-    await rpc("eq_fix_add",{p_token:token,p:Object.assign({},F,ph?{photo:ph}:{})});
+  await isoDo(async()=>{ const ph=await isoUpMany("fix","fix");
+    const nid=await rpc("eq_fix_add",{p_token:token,p:Object.assign({},F,ph.length?{photo:ph[0]}:{})});
+    for(const x of ph.slice(1)) await rpc("rec_photo",{p_token:token,p_kind:"fix",p_id:nid,p_add:x});
     fixNew=null; eqPhoto=null; },"已新增修護紀錄"); }
 
 /* ---------- 停止使用 ---------- */
@@ -6596,17 +6666,21 @@ function recRows(t,r,e){
 function viewRec(){
   const r=recGet(recOpen.t,recOpen.id); const e=r&&eqById(r.equip_id);
   if(!r||!e){ recOpen=null; return viewEqDetail(); }
-  const t=recOpen.t, nm=t==="cal"?"校驗紀錄":"修護紀錄", u=r.photo&&isoUrls[r.photo];
+  const t=recOpen.t, nm=t==="cal"?"校驗紀錄":"修護紀錄", phs=photosOf(r);
   return `<button class="btn sm ghost noprint" style="margin-bottom:11px" onclick="recBack()">← 回${okFrom&&!eqOpen?"待確認":" "+esc(e.no)}</button>
   <div class="card"><div class="hd"><h2>${nm}</h2>
       <span class="num" style="margin-left:auto;font-size:13px;color:var(--ink2)">${esc(r.doc_no)}</span></div>
     <div class="bd">
       <table class="kv kv2">${recRows(t,r,e)}</table>
-      <div class="lbl" style="margin:14px 0 6px">照片</div>
-      ${r.photo?(u?`<img src="${u}" alt="" style="width:100%;max-height:420px;object-fit:contain;background:#fff;
-          border:1.5px solid var(--line);border-radius:var(--r2);cursor:zoom-in" onclick="showIso('${r.photo}')">`
-          :`<button class="btn tiny ghost" onclick="showIso('${r.photo}')">看照片</button>`)
-        :`<div style="color:var(--muted);font-size:13.5px">這筆沒有拍照</div>`}
+      <div class="lbl" style="margin:14px 0 6px">照片${phs.length?`（${phs.length} 張）`:""}</div>
+      ${phs.length||!r.ok_by?`<div class="phgrid big">
+        ${phs.map((x,i)=>{const pu=isoUrls[x]; return `<div class="phc">${pu?`<img src="${pu}" alt="第 ${i+1} 張" onclick="showIso('${x}')">`
+            :`<button class="btn tiny ghost" onclick="showIso('${x}')">看第 ${i+1} 張</button>`}
+          ${r.ok_by?"":`<button type="button" class="phx noprint" aria-label="拿掉第 ${i+1} 張" onclick="recPhDel('${x}')">✕</button>`}</div>`;}).join("")}
+        ${!r.ok_by&&phs.length<PH_MAX?`<label class="phadd noprint">${recPhBusy?"上傳中…":`📷<span>${phs.length?"加照片":"拍照或選檔"}</span>`}
+          <input type="file" accept="image/*" multiple class="hide" ${recPhBusy?"disabled":""} onchange="recPhAdd(this)"></label>`:""}
+      </div>`:`<div style="color:var(--muted);font-size:13.5px">這筆沒有拍照</div>`}
+      ${r.ok_by&&phs.length?`<div class="lbl" style="margin-top:6px">主管確認過的紀錄不能改照片；要改請 ${esc(r.ok_by)} 先撤回確認</div>`:""}
       <div class="okbox${r.ok_by?" done":""}">
         <span class="lbl" style="margin:0">主管確認</span>
         ${r.ok_by?`<b>${esc(r.ok_by)}</b><span class="num" style="font-size:12.5px;color:var(--muted)">${esc(okLocal(r.ok_at))}</span>
@@ -6632,13 +6706,13 @@ async function recDel(){
 }
 function pfRec(t,id){
   const r=recGet(t,id); const e=r&&eqById(r.equip_id); if(!r||!e) return "";
-  const u=r.photo&&isoUrls[r.photo];
+  const us=photosOf(r).map(x=>isoUrls[x]).filter(Boolean);
   return `<div class="iso-form">
     <div class="fh"><span>紀錄編號：${esc(r.doc_no)||"—"}</span><span>${esc(regName(REG))}</span>
       <span>列印：${isoToday()}</span></div>
     ${CO}<div class="ft">${t==="cal"?"量 測 儀 器 校 驗 紀 錄":"量 具 修 護 紀 錄"}</div>
     <table class="pf rec">${recRows(t,r,e)}</table>
-    ${u?`<div class="recph"><img src="${u}" alt=""></div>`:""}
+    ${us.length?`<div class="recph${us.length>1?" many":""}">${us.map(u=>`<img src="${u}" alt="">`).join("")}</div>`:""}
     <div class="sig"><span>${t==="cal"?"校驗人員":"維護人"}：${esc(r.person)||"____________"}</span>
       <span>主管確認：${r.ok_by?esc(okTxt(r)):"____________"}</span></div></div>`;
 }
