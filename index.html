@@ -371,6 +371,14 @@ th.c-loc{color:var(--muted);background:#F7F8FA}
 .lbinfo{padding:12px 14px}
 .lbbar{display:flex;gap:8px;padding:0 14px 14px;justify-content:space-between}
 .req{color:var(--alert);font-size:12px;font-weight:700}
+.okn{display:inline-block;min-width:18px;padding:0 5px;border-radius:9px;background:var(--alert);color:#fff;font-size:11px;line-height:18px;text-align:center;font-weight:800}
+.okt{border:1px solid var(--line);border-radius:3px;overflow:hidden}
+.okr{display:flex;align-items:center;gap:10px;padding:10px 12px;border-top:1px solid var(--line2,#EDF0F4);background:#fff}
+.okr:first-child{border-top:0}
+.okc{flex:0 0 20px}.okc input{width:19px;height:19px;margin:0}
+.okb{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.okb b{font-size:14px;font-weight:700;line-height:1.45}.okb i{font-style:normal;font-size:12px;color:var(--muted)}
+.oka{flex:none;display:flex;gap:6px;align-items:center}.okown{font-size:11.5px;color:var(--muted);white-space:nowrap}
 /* 異常項目的單獨照片：縮圖，點了看大圖 */
 .shot{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px}
 .shot img{width:72px;height:72px;object-fit:cover;border-radius:3px;border:1.5px solid var(--ok);cursor:zoom-in;flex:0 0 72px}
@@ -5444,7 +5452,7 @@ async function saveToolOwner(v){
     await reload(); render();
   },"已設定一般工具的負責人員");
 }
-function isoGo(t){ isoTab=t; eqOpen=null; cardOpen=null; eqEdit=null; printWhat=null;
+function isoGo(t){ isoTab=t; okFrom=false; eqOpen=null; cardOpen=null; eqEdit=null; printWhat=null;
   calNew=null; fixNew=null; stopNew=null; scrapNew=null; logNew=null; inspNew=null; inspSet=null; recOpen=null;
   window.scrollTo(0,0); render(); }
 
@@ -5468,9 +5476,91 @@ function viewISOin(){
       <button aria-pressed="${isoTab==="inst"}" onclick="isoGo('inst')">儀器</button>
       <button aria-pressed="${isoTab==="card"}" onclick="isoGo('card')">設備履歷</button>
       <button aria-pressed="${isoTab==="print"}" onclick="isoGo('print')">列印表單</button>
+      <button aria-pressed="${isoTab==="ok"}" onclick="isoGo('ok')">待確認${(n=>n?` <span class="okn">${n}</span>`:"")(okTodo().length)}</button>
     </div>
     ${isoTab==="eq"?viewEqList("meas"):isoTab==="inst"?viewEqList("inst")
-      :isoTab==="card"?viewCardList():viewPrintMenu()}</div>`;
+      :isoTab==="card"?viewCardList():isoTab==="ok"?viewOkList():viewPrintMenu()}</div>`;
+}
+
+/* ---------- 待主管確認總表 ----------
+   校驗紀錄、修護紀錄、設備履歷的保養維護紀錄（含車輛系統帶進來的）、報廢呈報單
+   一列一筆：可以直接按確認、勾選一次確認，或點「看」跳到詳細頁 */
+let okPick=new Set(), okFrom=false;
+function okTodo(){
+  if(!ISO) return [];
+  const out=[], mine=p=>!!(me&&String(p||"").trim()===me.name);
+  (ISO.cals||[]).filter(c=>!c.ok_by).forEach(c=>{ const e=eqById(c.equip_id); if(!e) return;
+    out.push({key:"cal:"+c.id,t:"cal",id:c.id,grp:"校驗紀錄",date:dOnly(c.cal_date),
+      what:`${e.no}　${e.item_name}　${c.way==="in"?"內校":"外校"}・${CALR[c.result]||""}`,no:c.doc_no,person:c.person,own:mine(c.person)}); });
+  (ISO.fixes||[]).filter(f=>!f.ok_by).forEach(f=>{ const e=eqById(f.equip_id); if(!e) return;
+    out.push({key:"fix:"+f.id,t:"fix",id:f.id,grp:"修護紀錄",date:dOnly(f.fix_date),
+      what:`${e.no}　${e.item_name}　${f.content||""}`,no:f.doc_no,person:f.person,own:mine(f.person)}); });
+  (ISO.logs||[]).filter(l=>!l.mgr_name&&l.src!=="fix").forEach(l=>{ const c=cardById(l.card_id); if(!c) return;
+    const svc=l.kind==="svc";
+    out.push({key:"log:"+l.id,t:svc?"svc":"log",id:l.id,card:c.id,grp:"保養維護紀錄",date:dOnly(l.log_date),
+      what:`${c.name}　${l.content||""}`,tag:svc?"車輛系統":l.kind==="insp"?"巡檢":(LOGSRC[l.src]||""),
+      person:l.person,own:mine(l.person)}); });
+  (ISO.scraps||[]).filter(r=>!r.appr_at).forEach(r=>{ const e=eqById(r.equip_id); if(!e) return;
+    out.push({key:"scrap:"+r.id,t:"scrap",id:r.id,eq:e.id,grp:"報廢呈報單",date:dOnly(r.by_date||r.created_at),
+      what:`${e.no}　${e.item_name}　${r.reason||""}`,person:r.by_name,own:false,noBatch:true}); });
+  return out.sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:0);
+}
+const okRpc=x=>x.t==="cal"||x.t==="fix"?rpc("rec_confirm",{p_token:token,p_kind:x.t,p_id:x.id})
+  :x.t==="svc"?rpc("svc_confirm",{p_token:token,p_id:String(x.id).slice(4)})
+  :rpc("log_confirm",{p_token:token,p_id:x.id});
+function okView(key){
+  const x=okTodo().find(y=>y.key===key); if(!x) return;
+  okFrom=true; isoBackY=window.scrollY;
+  if(x.t==="cal"||x.t==="fix"){ recBackY=window.scrollY; recOpen={t:x.t,id:x.id}; }
+  else if(x.t==="scrap"){ eqOpen=x.eq; }
+  else { cardOpen=x.card; }
+  window.scrollTo(0,0); render();
+}
+async function okOne(key){
+  const x=okTodo().find(y=>y.key===key); if(!x) return;
+  await isoDo(()=>okRpc(x),"已確認"); okPick.delete(key);
+}
+async function okBatch(){
+  const xs=okTodo().filter(x=>okPick.has(x.key)&&!x.own&&!x.noBatch);
+  if(!xs.length) return toast("請先勾選要確認的紀錄");
+  if(!confirm(`確認這 ${xs.length} 筆紀錄？\n會以你的名字（${me?me.name:""}）簽主管確認。`)) return;
+  let bad=[];
+  await guard(async()=>{
+    for(const x of xs){ try{ await okRpc(x); okPick.delete(x.key); }catch(e){ bad.push(x.what.split("　")[0]+"："+e.message); } }
+    await isoLoad();
+  });
+  render();
+  toast(bad.length?`確認 ${xs.length-bad.length} 筆，${bad.length} 筆沒成功：${bad[0]}`:`已確認 ${xs.length} 筆`);
+}
+function okPickAll(on){ okTodo().filter(x=>!x.own&&!x.noBatch).forEach(x=>on?okPick.add(x.key):okPick.delete(x.key)); render(); }
+function viewOkList(){
+  const all=okTodo(), can=all.filter(x=>!x.own&&!x.noBatch);
+  [...okPick].forEach(k=>{ if(!can.some(x=>x.key===k)) okPick.delete(k); });
+  if(!all.length) return `<div class="card"><div class="hd"><h2>待主管確認</h2></div>
+    <div class="bd"><div class="okbox done" style="margin:0">目前沒有要確認的紀錄</div></div></div>`;
+  const grps=["校驗紀錄","修護紀錄","保養維護紀錄","報廢呈報單"].filter(g=>all.some(x=>x.grp===g));
+  return `<div class="card"><div class="hd"><h2>待主管確認</h2>
+      <span class="num" style="margin-left:auto;font-size:12px;color:var(--muted)">${all.length} 筆</span></div>
+    <div class="bd" style="padding:12px 14px">
+      <div class="lbl" style="line-height:1.7;margin-bottom:10px">可以直接按「確認」，或勾選多筆一次確認；想先看內容就按「看」，會跳到那筆的詳細頁。
+        自己做的紀錄不能自己確認，要請另一位主管。</div>
+      ${can.length?`<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px" class="noprint">
+        <button class="btn sm ghost" onclick="okPickAll(${okPick.size<can.length})">${okPick.size<can.length?"全選":"全部取消"}</button>
+        <button class="btn sm amber" ${okPick.size?"":"disabled"} onclick="okBatch()">${okPick.size?`確認勾選的 ${okPick.size} 筆`:"先勾選要確認的"}</button>
+      </div>`:""}
+      ${grps.map(g=>`<div class="lbl" style="font-weight:800;color:var(--ink);margin:14px 0 6px">${g}（${all.filter(x=>x.grp===g).length}）</div>
+        <div class="okt">${all.filter(x=>x.grp===g).map(x=>`<div class="okr">
+          <span class="okc">${x.own||x.noBatch?"":`<input type="checkbox" ${okPick.has(x.key)?"checked":""}
+             onchange="this.checked?okPick.add('${x.key}'):okPick.delete('${x.key}');render()" aria-label="勾選">`}</span>
+          <span class="okb"><b>${esc(x.what)}${x.tag?` <span class="ipill grey">${esc(x.tag)}</span>`:""}</b>
+            <i class="num">${esc(x.date)}　·　${esc(x.person)||"—"}${x.no?`　·　${esc(x.no)}`:""}</i></span>
+          <span class="oka noprint">
+            <button class="btn tiny ghost" onclick="okView('${x.key}')">看</button>
+            ${x.t==="scrap"?`<button class="btn tiny amber" onclick="okView('${x.key}')">去核准</button>`
+              :x.own?`<span class="okown">自己做的</span>`
+              :`<button class="btn tiny amber" onclick="okOne('${x.key}')">確認</button>`}</span>
+        </div>`).join("")}</div>`).join("")}
+    </div></div>`;
 }
 
 /* ---------- 儀器清單 ---------- */
@@ -5551,7 +5641,7 @@ function viewEqDetail(){
   const [c,txt]=calState(e), st=EQST[e.status]||["",""];
   const cals=calsOf(e.id), fixes=fixesOf(e.id), stops=stopsOf(e.id), scr=scrapsOf(e.id);
   const open=scr.find(s=>!s.appr_at);
-  return `<button class="btn sm ghost noprint" style="margin-bottom:11px" onclick="eqBack()">← 回儀器清單</button>
+  return `<button class="btn sm ghost noprint" style="margin-bottom:11px" onclick="eqBack()">← 回${okFrom?"待確認":"儀器清單"}</button>
   <div class="card">
     <div class="hd"><h2 class="num">${esc(e.no)}</h2>
       <span style="font-size:13px;color:var(--muted)">${esc(e.item_name)}</span>
@@ -5742,8 +5832,9 @@ async function docView(path,t){
 /* 履歷卡上系統自動寫的紀錄（儀器停用、遺失、找回、報廢、校驗不合格／恢復）：不能從履歷卡刪 */
 const LOGSRC={stop:"停用",lost:"遺失",found:"找回",scrap:"報廢",cal:"校驗",resume:"恢復使用",fix:"儀器修護"};
 const LOGAUTO=["stop","lost","found","scrap","cal","resume"];
-function logOkUndo(id){ if(!confirm("撤回你的主管簽名？")) return;
-  isoDo(()=>rpc("log_confirm",{p_token:token,p_id:id,p_undo:true}),"已撤回簽名"); }
+function logOkUndo(id,svc){ if(!confirm("撤回你的主管簽名？")) return;
+  isoDo(()=>svc?rpc("svc_confirm",{p_token:token,p_id:String(id).slice(4),p_undo:true})
+              :rpc("log_confirm",{p_token:token,p_id:id,p_undo:true}),"已撤回簽名"); }
 function showIso(p){ const u=isoUrls[p]; if(!u) return toast("照片還在載入，請稍後再試");
   lightbox={url:u}; render(); }
 function isoDel(fn,id,what){ if(!confirm(`刪除${what}？`))return;
@@ -6233,7 +6324,7 @@ function viewCardDetail(){
   if(inspSet===c.id) return viewInspSet(c);
   if(inspNew)        return viewInspRun(c);
   const lg=logsOf(c.id);
-  return `<button class="btn sm ghost noprint" style="margin-bottom:11px" onclick="cardOpen=null;isoBackTo()">← 回履歷清單</button>
+  return `<button class="btn sm ghost noprint" style="margin-bottom:11px" onclick="cardOpen=null;isoBackTo()">← 回${okFrom?"待確認":"履歷清單"}</button>
   <div class="card"><div class="hd"><h2>${esc(c.name)} 設備履歷與維修紀錄</h2></div><div class="bd">
     <table class="kv">
       <tr><th>設備名稱</th><td>${esc(c.name)}</td><th>機器編號</th><td class="num">${c.kind==="veh"?"車-"+esc(c.veh_code):"—"}</td></tr>
@@ -6268,8 +6359,8 @@ function viewCardDetail(){
           LOGSRC[l.src]?` <span class="ipill grey">${LOGSRC[l.src]}</span>`:""}</td>
         <td>${esc(l.person)||"—"}</td>
         <td>${l.mgr_name?esc(l.mgr_name)+`<br><span style="font-size:11px;color:var(--muted)" class="num">${String(l.mgr_at).slice(0,16).replace("T"," ")}</span>${
-              !svc&&me&&me.name===l.mgr_name?`<br><button class="btn tiny ghost noprint" onclick="logOkUndo('${l.id}')">撤回</button>`:""}`
-             :(!svc&&me&&String(l.person||"").trim()===me.name
+              me&&me.name===l.mgr_name?`<br><button class="btn tiny ghost noprint" onclick="logOkUndo('${l.id}',${svc})">撤回</button>`:""}`
+             :(me&&String(l.person||"").trim()===me.name
                ?`<span class="noprint" style="font-size:11.5px;color:var(--muted)">自己做的，請另一位主管簽</span>`
                :`<button class="btn tiny amber noprint" onclick="${svc
                  ?`isoDo(()=>rpc('svc_confirm',{p_token:token,p_id:'${String(l.id).slice(4)}'}),'已確認')`
@@ -6506,7 +6597,7 @@ function viewRec(){
   const r=recGet(recOpen.t,recOpen.id); const e=r&&eqById(r.equip_id);
   if(!r||!e){ recOpen=null; return viewEqDetail(); }
   const t=recOpen.t, nm=t==="cal"?"校驗紀錄":"修護紀錄", u=r.photo&&isoUrls[r.photo];
-  return `<button class="btn sm ghost noprint" style="margin-bottom:11px" onclick="recBack()">← 回 ${esc(e.no)}</button>
+  return `<button class="btn sm ghost noprint" style="margin-bottom:11px" onclick="recBack()">← 回${okFrom&&!eqOpen?"待確認":" "+esc(e.no)}</button>
   <div class="card"><div class="hd"><h2>${nm}</h2>
       <span class="num" style="margin-left:auto;font-size:13px;color:var(--ink2)">${esc(r.doc_no)}</span></div>
     <div class="bd">
