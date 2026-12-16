@@ -3917,10 +3917,10 @@ function moveFormHTML(){
         <button class="btn ${mv.type==="in"?"":"ghost"}" onclick="setMv('type','in')">入庫</button>
         <button class="btn ${mv.type==="out"?"":"ghost"}" onclick="setMv('type','out')">出庫</button></div>
       <label class="f"><span class="lbl">原因</span>
-        <select onchange="setMv('reason',this.value)">${REASONS[mv.type].filter(x=>!x.trackOnly||isTracked(mv.sku)).map(x=>
+        <select onchange="setMv('reason',this.value)">${REASONS[mv.type].map(x=>
           `<option ${x.r===mv.reason?"selected":""}>${x.r}</option>`).join("")}</select></label>
       ${mv.reason==="配發到車上"?`<div class="lbl" style="margin:-4px 0 12px;line-height:1.7">
-        把公司庫存的某幾台放到車上。勾選要配發的編號；之後要收回公司用「入庫 → 車輛多出繳回」。</div>`:""}
+        把公司庫存的某幾台放到車上（品項只列有編號的）。勾選要配發的編號；之後要收回公司用「入庫 → 車輛多出繳回」。</div>`:""}
       ${d.needV?`<div class="lbl" style="margin-bottom:6px">
           ${d.car>0?"哪一台車（補到這台車上）":"哪一台車繳回"}</div>
         <div class="chips" style="margin-bottom:13px">${VEH().map(x=>
@@ -4083,7 +4083,8 @@ function pqInput(k,el){
 }
 function clearPq(k){ pq[k]=""; render(); }
 function itemSelect(k, value, onchangeExpr){
-  const all=ITEMS_BY_LOC();
+  // 出入庫選「配發到車上」時，品項只列有編號的
+  const all=ITEMS_BY_LOC().filter(i=>!(k==="mv"&&rdef().trackOnly)||i.track);
   const q=(pq[k]||"").trim().toLowerCase();
   let list=q?all.filter(i=>(i.sku+" "+(i.loc||"")).toLowerCase().indexOf(q)>=0):all;
   // 已經選好的那一項就算不符合搜尋條件也留著，免得一打字選擇就不見了
@@ -4116,8 +4117,9 @@ function setMv(k,v){
   if(k==="type"||k==="reason"||k==="sku") mv.nos=null;
   if(!mv.vehicle)mv.vehicle=VEH()[0]||"";
   if(!mv.sku)mv.sku=ALLSKU()[0]||"";
-  // 「配發到車上」只給有編號的品項；換成沒編號的品項就退回第一個原因
-  if(rdef().trackOnly&&!isTracked(mv.sku)){ mv.reason=REASONS[mv.type][0].r; mvClearUnits(); }
+  // 「配發到車上」只給有編號的品項：選了這個原因，品項自動換成第一個有編號的
+  if(rdef().trackOnly&&!isTracked(mv.sku)){
+    const t=ITEMS_BY_LOC().find(i=>i.track); mv.sku=t?t.sku:mv.sku; mvClearUnits(); }
   render();
 }
 let mvSending=false;
