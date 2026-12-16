@@ -371,6 +371,7 @@ th.c-loc{color:var(--muted);background:#F7F8FA}
 .lbinfo{padding:12px 14px}
 .lbbar{display:flex;gap:8px;padding:0 14px 14px;justify-content:space-between}
 .req{color:var(--alert);font-size:12px;font-weight:700}
+.urow.ued{display:block;background:#FFFBEF;padding:12px 14px}
 body.busy button,body.busy .btn,body.busy .chip,body.busy label.upk{pointer-events:none}
 body.busy .okmodal button{pointer-events:auto}
 .busytip{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:9998;background:rgba(20,28,45,.88);color:#fff;
@@ -2544,12 +2545,12 @@ const MKIND={"遺失":["lost","遺失"],"損壞":["dmg","損壞"],"遺失或損�
   "工具製作完成入庫":["buy","製作完成"],
   "盤虧調整":["adj","盤點調整"],"盤盈調整":["adj","盤點調整"],
   "採購入庫":["buy","採購"],"車輛多出繳回":["ret","車輛繳回"],
-  "期初建檔":["base","期初建檔"],"報廢":["scrap","報廢"]};
+  "期初建檔":["base","期初建檔"],"報廢":["scrap","報廢"],"配發到車上":["move","配發到車上"]};
 const kindOf=r=>(MKIND[r]||["etc",r])[0];
 const shortOf=r=>(MKIND[r]||["etc",r])[1];
 const MCATS={out:[["all","全部",""],["lost","遺失","var(--bad)"],["dmg","損壞","var(--amber)"],
     ["adj","盤點調整","var(--purple)"],["make","工具製作領料","#0E8A8A"],
-    ["person","個人用品","#8A93A5"],["scrap","報廢","var(--bad)"],["etc","其他","#8A93A5"]],
+    ["person","個人用品","#8A93A5"],["move","配發到車上","var(--blue)"],["scrap","報廢","var(--bad)"],["etc","其他","#8A93A5"]],
   in:[["all","全部",""],["buy","採購／製作","var(--blue)"],["ret","車輛繳回","var(--ok)"],
     ["adj","盤點調整","var(--purple)"],["base","期初建檔","#6B7488"]]};
 const WDAY=["日","一","二","三","四","五","六"];
@@ -3277,9 +3278,10 @@ function unitRows(it){
       「重新分配」會把還沒有任何紀錄的編號清掉重編，有紀錄的不會動到。</div></td></tr>`;
   return out;
 }
-function unitEditRow(it,u){
+function unitEditRow(it,u){ return `<tr class="edit"><td colspan="5">${unitEditBox(it,u)}</td></tr>`; }
+function unitEditBox(it,u){
   const e=unitEdit;
-  return `<tr class="edit"><td colspan="5">
+  return `
     <div class="lbl" style="margin-bottom:9px">${u?`編輯編號　·　${esc(u.no)}`:`新增 ${esc(it.sku)} 的編號`}</div>
     <div class="g2">
       <label class="f"><span class="lbl">編號</span>
@@ -3303,8 +3305,7 @@ function unitEditRow(it,u){
     <label class="f"><span class="lbl">備註</span>
       <input type="text" value="${esc(e.note)}" onchange="unitSet('note',this.value)"></label>
     <div class="g2"><button class="btn" onclick="unitSave()">儲存</button>
-      <button class="btn ghost" onclick="unitEdit=null;render()">取消</button></div>
-  </td></tr>`;
+      <button class="btn ghost" onclick="unitEdit=null;render()">取消</button></div>`;
 }
 /* 新買的設備一律從出入庫進來，才有入庫紀錄 */
 function goIntake(sku){
@@ -3320,6 +3321,7 @@ function unitOpen(id){
   unitEdit={id:u.id,itemId:u.itemId,no:u.no,loc:u.loc||"",brand:u.brand,spec:u.spec,
             status:u.status,note:u.note};
   render();
+  setTimeout(()=>{ const el=document.getElementById("ued_"+id); if(el) el.scrollIntoView({block:"center",behavior:"smooth"}); },60);
 }
 function unitSet(k,v){ if(unitEdit){ unitEdit[k]=v; } }
 async function unitSave(){
@@ -3445,7 +3447,8 @@ function stockRow(it){
       </div>
       <span class="shx">›</span>
     </div>
-    ${open&&it.track?`<div class="sunits">${us.length?us.map(u=>`<div class="urow">
+    ${open&&it.track?`<div class="sunits">${us.length?us.map(u=>unitEdit&&unitEdit.id===u.id
+      ?`<div class="urow ued" id="ued_${u.id}">${unitEditBox(it,u)}</div>`:`<div class="urow">
       <span class="uno">${esc(u.no)}</span>
       <span class="ipill ${u.loc?"warn":"ok"}">${esc(unitLoc(u))}</span>
       ${u.status!=="use"?`<span class="ipill bad">${(UST[u.status]||[""])[0]}</span>`:""}
@@ -3811,6 +3814,7 @@ const REASONS={
        {r:"盤盈調整",wh:1,car:0} ],
   out:[{r:"遺失",wh:-1,car:1,needV:true},
        {r:"損壞",wh:-1,car:1,needV:true},
+       {r:"配發到車上",wh:-1,car:1,needV:true,trackOnly:true},
        {r:"個人用品",wh:-1,car:0},
        {r:"工具製作領料",wh:-1,car:0},
        {r:"盤虧調整",wh:-1,car:0} ]
@@ -3819,7 +3823,7 @@ const rdef=()=>REASONS[mv.type].find(x=>x.r===mv.reason)||REASONS[mv.type][0];
 
 /* 有編號管理的品項，每個原因要怎麼處理編號（跟資料庫的 _move_unit_mode 對齊） */
 const UMODE={"採購入庫":"new","工具製作完成入庫":"new","盤盈調整":"new",
-             "車輛多出繳回":"back","遺失":"pick","損壞":"pick","遺失或損壞":"pick",
+             "車輛多出繳回":"back","遺失":"pick","配發到車上":"pick","損壞":"pick","遺失或損壞":"pick",
              "個人用品":"pick","工具製作領料":"pick","盤虧調整":"pick"};
 function mvUnitMode(){ return isTracked(mv.sku) ? (UMODE[mv.reason]||"pick") : null; }
 /* 這個原因可以勾的編號 */
@@ -3913,8 +3917,10 @@ function moveFormHTML(){
         <button class="btn ${mv.type==="in"?"":"ghost"}" onclick="setMv('type','in')">入庫</button>
         <button class="btn ${mv.type==="out"?"":"ghost"}" onclick="setMv('type','out')">出庫</button></div>
       <label class="f"><span class="lbl">原因</span>
-        <select onchange="setMv('reason',this.value)">${REASONS[mv.type].map(x=>
+        <select onchange="setMv('reason',this.value)">${REASONS[mv.type].filter(x=>!x.trackOnly||isTracked(mv.sku)).map(x=>
           `<option ${x.r===mv.reason?"selected":""}>${x.r}</option>`).join("")}</select></label>
+      ${mv.reason==="配發到車上"?`<div class="lbl" style="margin:-4px 0 12px;line-height:1.7">
+        把公司庫存的某幾台放到車上。勾選要配發的編號；之後要收回公司用「入庫 → 車輛多出繳回」。</div>`:""}
       ${d.needV?`<div class="lbl" style="margin-bottom:6px">
           ${d.car>0?"哪一台車（補到這台車上）":"哪一台車繳回"}</div>
         <div class="chips" style="margin-bottom:13px">${VEH().map(x=>
@@ -4110,6 +4116,8 @@ function setMv(k,v){
   if(k==="type"||k==="reason"||k==="sku") mv.nos=null;
   if(!mv.vehicle)mv.vehicle=VEH()[0]||"";
   if(!mv.sku)mv.sku=ALLSKU()[0]||"";
+  // 「配發到車上」只給有編號的品項；換成沒編號的品項就退回第一個原因
+  if(rdef().trackOnly&&!isTracked(mv.sku)){ mv.reason=REASONS[mv.type][0].r; mvClearUnits(); }
   render();
 }
 let mvSending=false;
@@ -4140,7 +4148,7 @@ async function submitMove(){
     const typ=mv.type, rsn=mv.reason, note=mv.note.trim();
     mv.qty=1; mv.note=""; mv.nos=null; mvClearUnits(); ISO=null;
     await reload(); render();
-    okModal(typ==="in"?"入庫成功":"出庫成功",[
+    okModal(typ==="in"?"入庫成功":rsn==="配發到車上"?"配發成功":"出庫成功",[
       ["品項",nm],["原因",rsn],
       nos?["編號",nos]:["數量",`${typ==="in"?"＋":"−"}${q}`],
       d.needV?["車輛",`${v} 車`]:null,
