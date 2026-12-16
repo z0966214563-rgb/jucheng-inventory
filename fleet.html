@@ -850,7 +850,7 @@ const BUCKET="fleet-photos";
 /* ===================== 版本檢查 ===================== */
 /* 改版步驟：APP_VER 加 1，上傳網頁，再把資料庫的 app_versions.min_ver 拉到同一個數字 */
 const APP_NAME="fleet";
-const APP_VER=14;
+const APP_VER=15;
 let UPGRADING=false;
 function verCheck(cfg){
   const need=(cfg&&cfg.min_ver)|0;
@@ -2273,7 +2273,7 @@ function viewService(){
             ${x.receiptUrl2?`<img class="rcptimg" src="${x.receiptUrl2}" onclick="window.open('${x.receiptUrl2}','_blank')">`:""}
           </div></div>`:""}
       <div style="margin-top:12px;text-align:right">
-        <button class="btn ghost tiny" style="color:var(--bad);border-color:var(--bad-line)" onclick="delSvc('${x.id}')">刪除這筆保養</button></div>
+        <button class="btn ghost tiny" style="color:var(--bad);border-color:var(--bad-line)" onclick="delSvc('${x.id}')">作廢這筆保養</button></div>
     </div></div>`;
   }).join("");
   const due=alerts();
@@ -2360,10 +2360,19 @@ async function addSvc(){
     toast(`${code} 車已登記保養，下次 ${km(nv?nv.next:next)} 公里`);
   });
 }
+/* 作廢：一定要填原因，整筆資料會留底（誰、何時、為什麼） */
+function voidAsk(what,extra){
+  const v=prompt(`作廢${what}\n${extra||""}\n\n請填作廢原因（會連同你的名字留底）：`);
+  if(v===null) return null;
+  const t=v.trim();
+  if(t.length<2){ toast("作廢要填原因（至少 2 個字）"); return null; }
+  return t;
+}
 async function delSvc(id){
-  if(!confirm("刪除這筆保養紀錄？車輛的下次保養里程不會自動還原。"))return;
-  await guard(async()=>{ await rpc("fleet_service_delete",{p_token:token,p_id:id});
-    await reload(); render(); },"已刪除");
+  const why=voidAsk("這筆保養紀錄","車輛的下次保養里程不會自動還原；主管已確認的不能作廢。");
+  if(why===null) return;
+  await guard(async()=>{ await rpc("mgr_void",{p_token:token,p_kind:"service",p_id:id,p_reason:why});
+    await reload(); render(); },"已作廢");
 }
 
 /* ===================== 管理端：出車紀錄 ===================== */
@@ -2438,7 +2447,7 @@ function viewTrips(){
         <span class="stamp"><i>紀錄時間</i>${t.date} ${t.time}</span>
         <span style="display:flex;gap:8px">
           <button class="btn ghost tiny" onclick="startEditTrip('${t.id}')">編輯</button>
-          <button class="btn ghost tiny" onclick="delTrip('${t.id}')">刪除這筆登記</button>
+          <button class="btn ghost tiny" onclick="delTrip('${t.id}')">作廢這筆登記</button>
         </span>
       </div></div>`;
   }).join("");
@@ -2495,9 +2504,10 @@ function viewTrips(){
 }
 
 async function delTrip(id){
-  if(!confirm("刪除這筆出車登記？若刪的是最新一筆，車輛里程會回到前一筆。"))return;
-  await guard(async()=>{ await rpc("fleet_trip_delete",{p_token:token,p_id:id});
-    openRec=null; await reload(); render(); },"已刪除");
+  const why=voidAsk("這筆出車登記","若是最新一筆，車輛里程會回到前一筆。");
+  if(why===null) return;
+  await guard(async()=>{ await rpc("mgr_void",{p_token:token,p_kind:"trip",p_id:id,p_reason:why});
+    openRec=null; await reload(); render(); },"已作廢");
 }
 function lbHTML(){
   // 單張或兩張圖片：lightbox 是 {url, url2, title, sub}
