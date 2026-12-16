@@ -1200,7 +1200,7 @@ const SB_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZ
 /* ===================== 版本檢查 ===================== */
 /* 改版步驟：APP_VER 加 1，上傳網頁，再把資料庫的 app_versions.min_ver 拉到同一個數字 */
 const APP_NAME="inventory";
-const APP_VER=32;
+const APP_VER=33;
 let UPGRADING=false;
 function verCheck(cfg){
   const need=(cfg&&cfg.min_ver)|0;
@@ -1561,6 +1561,15 @@ async function guard(fn,okMsg){
 /* ===================== 狀態 ===================== */
 let S=null, role=null, tab="count", curPkg=null, draft=null, toastT=null;
 let token=null, KEEP=10, busy=false;
+/* 角色：staff 操作員／manager 主管／admin 系統管理員／ceo 執行長。ROLES 讀不到（資料庫還沒更新）時不隱藏按鈕，由資料庫擋
+   isMgr＝可覆核校正紀錄（主管、執行長）；isCeo＝可核准報廢（執行長）；isAdm＝管帳號與角色（系統管理員、執行長）；isLead＝可看異動紀錄與清理（主管、系統管理員、執行長） */
+let ROLES=null;
+const ROLE_NM={staff:"操作員",manager:"主管",admin:"系統管理員",ceo:"執行長"};
+const myRole=()=>(ROLES&&me&&ROLES[me.id])||(ROLES?"staff":"ceo");
+const isMgr=()=>["manager","ceo"].includes(myRole());
+const isCeo=()=>myRole()==="ceo";
+const isAdm=()=>["admin","ceo"].includes(myRole());
+const isLead=()=>["manager","admin","ceo"].includes(myRole());
 let me=null, gate="pick", setup={name:"",pin:"",pin2:""}, login={id:"",pin:""};
 let mv={type:"in",sku:"",qty:1,reason:"採購入庫",vehicle:"",person:"",note:"",loss:"遺失",units:{}};
 let rs={vehicle:"",sku:"",qty:1,note:""};
@@ -1810,7 +1819,7 @@ async function hdrRegion(k){
   // ISO 的資料是一次抓一區的，換區一定要丟掉重抓，不然畫面會留著上一區的儀器與履歷
   ISO=null; isoUrls={}; eqOpen=null; eqEdit=null; cardOpen=null; cardEdit=null; recOpen=null;
   printWhat=null; lostPick=null; openSku=null; unitEdit=null; mvClearUnits();
-  WH=null; whForm=null; whOpenId=null; ALERTS=null;
+  WH=null; whForm=null; whOpenId=null; ALERTS=null; VOIDS=null;
   resetView();
   saveReg(k); S=blankState(); render();
   await loadRegion();
@@ -1889,6 +1898,7 @@ async function asAdmin(){
     const row=Array.isArray(res)?res[0]:res;
     token=row.token; me={id:row.operator_id,name:row.name};
     myRegions=Array.isArray(row.regions)?row.regions:[REG];
+    try{ ROLES=await rpc("op_roles",{p_token:token}); }catch(e){ ROLES=null; }
     await reload();
     resetView(); role="admin"; tab="restock"; lastIn={}; gate="pick"; login={id:"",pin:""}; mv.person=me.name;
     alertLoad();
@@ -2027,6 +2037,35 @@ async function toggleApp(id, app, on){
     await reload(); render();
   }, on?`已開放${what}`:`已收回${what}`);
 }
+let AUDIT=null, VOIDS=null;
+async function setOpRole(id,r){
+  const a=(S.admins||[]).find(x=>x.id===id);
+  await guard(async()=>{ await rpc("op_set_role",{p_token:token,p_id:id,p_role:r});
+    ROLES=await rpc("op_roles",{p_token:token}); AUDIT=null; render(); },
+    `已把 ${a?a.name:""} 改成「${ROLE_NM[r]}」`);
+  render();
+}
+async function auditToggle(){
+  if(AUDIT){ AUDIT=null; return render(); }
+  await guard(async()=>{ AUDIT=await rpc("op_audit_list",{p_token:token}); render(); });
+}
+function auditHTML(){
+  if(!AUDIT.length) return `<div class="lbl" style="margin-top:8px">還沒有異動紀錄。</div>`;
+  return `<div style="margin-top:10px">${AUDIT.map(x=>`<div style="padding:6px 0;border-bottom:1px solid var(--line2);font-size:13px">
+    <b>${esc(x.action)}</b>　${esc(x.target)}${x.detail?`　<span class="lbl">${esc(x.detail)}</span>`:""}<br>
+    <span class="lbl">${esc(String(x.at||"").slice(0,16).replace("T"," "))}　·　操作人：${esc(x.actor)}</span></div>`).join("")}</div>`;
+}
+async function voidLoad(){
+  await guard(async()=>{ VOIDS=await rpc("void_list",{p_token:token,p_region:REG}); render(); });
+}
+async function retentionRun(){
+  if(!confirm("現在就清掉已經超過保存年限的資料？\n整張正常的超過 6 個月、有異常的超過 12 個月才會清，每台車最新一張不會動。")) return;
+  await guard(async()=>{
+    const r=await rpc("retention_run",{p_token:token,p_region:REG});
+    toast(`清理完成：外勤盤點單 ${r.count_sheets} 張、倉庫盤點 ${r.wh_sheets} 張、警示 ${r.alerts} 筆、作廢留底 ${r.void_log} 筆`);
+    await reload(); render();
+  });
+}
 async function resetPin(id){
   const v=prompt("設定新的 PIN 碼（4 位數字）");
   if(v===null)return;
@@ -2037,7 +2076,7 @@ function switchRole(){
   if(hasProgress()&&!confirm("目前這張盤點單尚未送出，離開會遺失已盤的項目。要切換身分嗎？"))return;
   if(hasProgress()) clearDraft();
   if(token) rpc("op_logout",{p_token:token}).catch(()=>{});
-  role=null; me=null; token=null; draft=null; gate="pick"; login={id:"",pin:""};
+  role=null; me=null; token=null; ROLES=null; draft=null; gate="pick"; login={id:"",pin:""};
   resetView();
   render();
 }
@@ -3287,11 +3326,13 @@ function unitEditBox(it,u){
       <label class="f"><span class="lbl">編號</span>
         <input type="text" value="${esc(e.no)}" placeholder="留白由系統產號"
           onchange="unitSet('no',this.value)"></label>
-      <label class="f"><span class="lbl">目前位置</span>
+      ${u?`<div class="f"><span class="lbl">目前位置</span>
+        <div style="padding:10px 0;font-weight:700">${e.loc?esc(e.loc)+" 車":"公司庫存"}</div></div>`
+      :`<label class="f"><span class="lbl">目前位置</span>
         <select onchange="unitSet('loc',this.value)">
           <option value="" ${!e.loc?"selected":""}>公司庫存</option>
           ${VEH().map(v=>`<option value="${v}" ${e.loc===v?"selected":""}>${v} 車</option>`).join("")}
-        </select></label>
+        </select></label>`}
     </div>
     <div class="g2">
       <label class="f"><span class="lbl">廠牌</span>
@@ -3299,9 +3340,10 @@ function unitEditBox(it,u){
       <label class="f"><span class="lbl">型號規格</span>
         <input type="text" value="${esc(e.spec)}" onchange="unitSet('spec',this.value)"></label>
     </div>
-    <label class="f"><span class="lbl">狀態</span>
-      <select onchange="unitSet('status',this.value)">${Object.keys(UST).map(kk=>
-        `<option value="${kk}" ${e.status===kk?"selected":""}>${UST[kk][0]}</option>`).join("")}</select></label>
+    ${u?`<div class="ulbl" style="margin:2px 0 10px;line-height:1.7">
+      目前狀態：<b>${esc((UST[e.status]||[e.status])[0])}</b>。位置與狀態不能從這裡改（會繞過校驗與核准）：
+      搬到車上或收回公司請用出入庫，停用／恢復／報廢請到 ISO 設備管理。
+      編號已經有紀錄的不能改。</div>`:""}
     <label class="f"><span class="lbl">備註</span>
       <input type="text" value="${esc(e.note)}" onchange="unitSet('note',this.value)"></label>
     <div class="g2"><button class="btn" onclick="unitSave()">儲存</button>
@@ -3327,9 +3369,10 @@ function unitSet(k,v){ if(unitEdit){ unitEdit[k]=v; } }
 async function unitSave(){
   const e=unitEdit; if(!e) return;
   await guard(async()=>{
-    await rpc("mgr_unit_save",{p_token:token,p:{id:e.id||null,item_id:e.itemId,
-      no:(e.no||"").trim(),loc_code:e.loc||null,brand:e.brand||"",spec:e.spec||"",
-      status:e.status||"use",note:e.note||""}});
+    const P={id:e.id||null,item_id:e.itemId,no:(e.no||"").trim(),
+      brand:e.brand||"",spec:e.spec||"",note:e.note||""};
+    if(!e.id) P.loc_code=e.loc||null;          // 新增才能指定位置；既有的位置／狀態不能從這裡改
+    await rpc("mgr_unit_save",{p_token:token,p:P});
     unitEdit=null; ISO=null; await reload(); render();
   },e.id?"編號已更新":"編號已新增");
 }
@@ -3982,7 +4025,7 @@ function moveLogHTML(){
           ${m.fromCount?`<span class="mvpin">來自盤點</span>`:""}</div>
         ${m.note?`<div class="rnote">${esc(m.note)}</div>`:""}</div>
       <div class="q" style="color:${m.wh>0?"var(--ok)":"var(--alert)"}">${m.wh>0?"+":"−"}${m.qty}</div>
-      <div class="del"><button class="btn ghost tiny" onclick="delMove('${m.id}')">刪</button></div></div>`;
+      <div class="del"><button class="btn ghost tiny" onclick="delMove('${m.id}')">作廢</button></div></div>`;
   });
   return `
     <div class="card"><div class="hd"><h2>${mv.type==="in"?"入庫紀錄":"出庫紀錄"}</h2>
@@ -4198,35 +4241,46 @@ const alertsOpen=()=>((ALERTS&&ALERTS.open)||[]);
 
 function alertPanel(){
   const list=alertsOpen(); if(!list.length) return "";
-  const dup=list.filter(a=>a.kind==="dup"), mv=list.filter(a=>a.kind==="moved");
+  const KN={dup:"疑似亂填",moved:"位置不符",missing:"車上找不到",damaged:"回報損壞"};
+  const kinds=Object.keys(KN).filter(k=>list.some(a=>a.kind===k));
   return `<div class="card alertcard">
-    <div class="hd"><h2>編號對不上　${list.length} 筆</h2>
-      <span class="lbl" style="margin-left:auto">${dup.length?`${dup.length} 筆疑似亂填`:""}${
-        dup.length&&mv.length?"　·　":""}${mv.length?`${mv.length} 筆位置不符`:""}</span></div>
+    <div class="hd"><h2>待處理警示　${list.length} 筆</h2>
+      <span class="lbl" style="margin-left:auto">${kinds.map(k=>`${list.filter(a=>a.kind===k).length} 筆${KN[k]}`).join("　·　")}</span></div>
     <div class="bd nopad">
-      ${list.map(a=>`<div class="arow ${a.kind}">
-        <div class="atop"><span class="apill ${a.kind}">${a.kind==="dup"?"疑似亂填":"位置不符"}</span>
+      ${list.map(a=>`<div class="arow ${a.kind==="moved"?"moved":"dup"}">
+        <div class="atop"><span class="apill ${a.kind==="moved"?"moved":"dup"}">${KN[a.kind]||esc(a.kind)}</span>
           <span class="uno">${esc(a.no)}</span>
-          <span class="aitem">${esc(a.item)}</span>
+          <span class="aitem">${esc(a.item)}${a.qty>1?` ×${a.qty}`:""}</span>
           <span class="adate">${esc(a.date||"")}</span></div>
         <div class="adet">${esc(a.detail)}</div>
-        <div class="aact">
-          ${a.kind==="moved"?`<button class="btn ghost tiny"
-            onclick="alertDo('${a.id}','move')">照外勤回報更新位置</button>`:""}
-          <button class="btn ghost tiny" onclick="alertDo('${a.id}','ok')">知道了</button>
+        <div class="aact" style="flex-wrap:wrap;gap:7px;align-items:center">
+          ${(a.cands&&a.cands.length)?`<select id="au_${a.id}" aria-label="選是哪一台"><option value="">選是哪一台…</option>${
+            a.cands.map(c=>`<option value="${c.id}">${esc(c.no)}</option>`).join("")}</select>`:""}
+          <input type="text" id="an_${a.id}" style="flex:1;min-width:170px"
+            placeholder="${a.meas&&(a.kind==="missing"||a.kind==="damaged")?"處置說明（含這台量過的結果要不要重驗）":"處置說明（查到什麼、怎麼處理）"}">
+          ${a.kind==="moved"?`<button class="btn ghost tiny" onclick="alertDo('${a.id}','move')">照外勤回報更新位置</button>`:""}
+          ${a.kind==="missing"&&a.unit_id?`<button class="btn ghost tiny" onclick="alertDo('${a.id}','found')">找到了，放回 ${esc(a.veh)} 車</button>`:""}
+          ${a.kind==="missing"&&!a.unit_id?`<button class="btn ghost tiny" onclick="alertDo('${a.id}','lost')">指認為遺失待查</button>`:""}
+          ${a.kind==="damaged"?`<button class="btn ghost tiny" onclick="alertDo('${a.id}','stop')">指認並停用</button>`:""}
+          <button class="btn ghost tiny" onclick="alertDo('${a.id}','ok')">${a.kind==="missing"&&a.unit_id?"確認遺失":"已處理"}</button>
         </div></div>`).join("")}
     </div></div>`;
 }
 async function alertDo(id,act){
   const a=alertsOpen().find(x=>x.id===id);
+  const note=((document.getElementById("an_"+id)||{}).value||"").trim();
+  const unitSel=document.getElementById("au_"+id);
+  const unit=unitSel&&unitSel.value?unitSel.value:null;
+  if(note.length<2) return toast("請先填處置說明（查到什麼、怎麼處理）");
+  if((act==="lost"||act==="stop")&&!unit) return toast("請先選是哪一台");
   if(act==="move"&&a&&!confirm(
       `把 ${a.no} 的位置改成 ${a.veh} 車？\n\n`
       +`系統原本記錄在 ${a.expect||"公司庫存"}。\n`
       +`會留下一筆出入庫紀錄，備註寫明是照外勤回報更新的。`)) return;
   await guard(async()=>{
-    await rpc("mgr_alert_resolve",{p_token:token,p_id:id,p_action:act});
+    await rpc("mgr_alert_resolve",{p_token:token,p_id:id,p_action:act,p_note:note,p_unit:unit});
     ALERTS=null; ISO=null; await reload(); await alertLoad(); render();
-  },act==="move"?"已更新位置":"已標記處理");
+  },act==="move"?"已更新位置":act==="lost"?"已列為遺失待查":act==="stop"?"已停用":act==="found"?"已放回":"已標記處理");
 }
 
 /* ---- 盤點短缺：指認是哪一台（量測儀器與有開編號管理的貴重設備都適用） ---- */
@@ -4302,7 +4356,7 @@ function sheetBody(r){
       <div class="lbl" style="padding:12px 14px 4px;border-top:1px solid var(--line2)">照片　點圖可放大</div>
       ${grid}
       <div class="bd" style="text-align:right;border-top:1px solid var(--line2)">
-        <button class="btn ghost tiny" onclick="delSheet('${r.id}')">刪除這張盤點單</button></div></div>`;
+        <button class="btn ghost tiny" onclick="delSheet('${r.id}')">作廢這張盤點單</button></div></div>`;
 }
 
 /* ===================================================================
@@ -4413,17 +4467,27 @@ function viewResult(){
   </div>`;
 }
 function toggleRec(id){openRec=openRec===id?null:id;render();}
+/* 作廢：一定要填原因，整筆資料會留底（設定頁可以查「作廢紀錄」） */
+function voidAsk(what,extra){
+  const v=prompt(`作廢${what}\n${extra||""}\n\n請填作廢原因（會連同你的名字留底）：`);
+  if(v===null) return null;
+  const t=v.trim();
+  if(t.length<2){ toast("作廢要填原因（至少 2 個字）"); return null; }
+  return t;
+}
 async function delSheet(id){
   const r=S.records.find(x=>x.id===id); if(!r)return;
-  if(!confirm(`刪除 ${r.vehicle} 車 ${r.date} 的盤點單？\n照片與明細會一併移除，無法復原。`))return;
-  await guard(async()=>{ await rpc("mgr_sheet_delete",{p_token:token,p_id:id});
-    openRec=null; await reload(); render(); },"已刪除盤點單");
+  const why=voidAsk(`${r.vehicle} 車 ${r.date} 的盤點單`,"照片與明細會一併移除，原始資料會留底。");
+  if(why===null) return;
+  await guard(async()=>{ await rpc("mgr_void",{p_token:token,p_kind:"sheet",p_id:id,p_reason:why});
+    openRec=null; VOIDS=null; await reload(); render(); },"已作廢盤點單");
 }
 async function delMove(id){
   const m=S.moves.find(x=>x.id===id); if(!m)return;
-  if(!confirm(`刪除這筆${m.type==="in"?"入庫":"出庫"}紀錄？\n${m.sku} ${m.qty} 個\n庫存數量會一併還原。`))return;
-  await guard(async()=>{ await rpc("mgr_move_delete",{p_token:token,p_id:id});
-    await reload(); render(); },"已刪除並還原庫存");
+  const why=voidAsk(`這筆${m.type==="in"?"入庫":"出庫"}紀錄（${m.sku} ${m.qty} 個）`,"庫存數量會一併還原，原始資料會留底。");
+  if(why===null) return;
+  await guard(async()=>{ await rpc("mgr_void",{p_token:token,p_kind:"move",p_id:id,p_reason:why});
+    VOIDS=null; await reload(); render(); },"已作廢並還原庫存");
 }
 function zoom(rid,idx){lightbox={rid,idx};render();}
 /* 外勤盤點的單張照片看大圖（不走 render，避免打斷盤點畫面） */
@@ -4745,7 +4809,7 @@ function viewWH(){
           ${!(sh.lines||[]).length&&!(sh.miss||[]).length
             ?`<div class="bd"><span class="lbl">這次全部都對得上。</span></div>`:""}
           <div class="bd" style="border-top:1px solid var(--line2)">
-            <button class="btn ghost sm" onclick="whDel('${sh.id}')">刪除這筆紀錄</button>
+            <button class="btn ghost sm" onclick="whDel('${sh.id}')">作廢這筆紀錄</button>
             <div class="lbl" style="margin-top:6px">
               只會刪掉這張盤點單。已經產生的盤盈／盤虧出入庫要自己到「出入庫」刪，
               免得庫存數字又被動一次。</div></div>
@@ -4869,11 +4933,12 @@ async function whSubmit(){
   },diffs.length||miss.length?`已送出，${diffs.length+miss.length} 項有差異`:"已送出，全部相符");
 }
 async function whDel(id){
-  if(!confirm("刪除這筆倉庫盤點紀錄？\n已經產生的盤盈／盤虧出入庫不會跟著刪。")) return;
+  const why=voidAsk("這筆倉庫盤點紀錄","已經產生的盤盈／盤虧出入庫不會跟著作廢，原始資料會留底。");
+  if(why===null) return;
   await guard(async()=>{
-    await rpc("wh_delete",{p_token:token,p_id:id});
-    whOpenId=null; WH=null; await whLoad(); render();
-  },"已刪除");
+    await rpc("mgr_void",{p_token:token,p_kind:"whsheet",p_id:id,p_reason:why});
+    whOpenId=null; WH=null; VOIDS=null; await whLoad(); render();
+  },"已作廢");
 }
 
 /* ---- 月報頁 ---- */
@@ -5408,15 +5473,18 @@ function viewVehicles(){
       </div>`)}
 
     ${sect("op","操作者",`${S.admins.length} 位`,`
-      <div class="tw"><table><colgroup><col><col style="width:150px"><col style="width:132px"><col style="width:80px"></colgroup>
-        <tr><th>姓名</th><th>可管區域</th><th>可管系統</th><th></th></tr>
+      <div class="tw"><table><colgroup><col><col style="width:96px"><col style="width:150px"><col style="width:132px"><col style="width:80px"></colgroup>
+        <tr><th>姓名</th><th>角色</th><th>可管區域</th><th>可管系統</th><th></th></tr>
         ${S.admins.map(a=>{
           const mine=a.regions||[];
           const cant=mine.filter(r=>!myRegions.includes(r));
           return `<tr><td class="c-name" style="font-weight:700">${esc(a.name)}
             ${me&&me.id===a.id?`<span class="lbl" style="font-weight:400">（使用中）</span>`:""}</td>
+          <td>${isAdm()&&(isCeo()||((ROLES&&ROLES[a.id])||"staff")!=="ceo")?`<select class="rolesel" onchange="setOpRole('${a.id}',this.value)" aria-label="角色">${
+              (isCeo()?["ceo","manager","admin","staff"]:["manager","admin","staff"]).map(k=>`<option value="${k}" ${((ROLES&&ROLES[a.id])||"staff")===k?"selected":""}>${ROLE_NM[k]}</option>`).join("")}</select>`
+            :esc(ROLE_NM[(ROLES&&ROLES[a.id])||"staff"])}</td>
           <td><div class="rgrant">${REGIONS.map(r=>{
-              const has=mine.includes(r.code), can=myRegions.includes(r.code);
+              const has=mine.includes(r.code), can=myRegions.includes(r.code)&&isAdm();
               return `<button aria-pressed="${has}" ${can?"":"disabled"}
                 title="${can?(has?"點一下收回":"點一下加開"):"你沒有這一區的權限"}"
                 onclick="toggleGrant('${a.id}','${r.code}',${has?"false":"true"})">${esc(r.name||r.code)}</button>`;
@@ -5424,7 +5492,7 @@ function viewVehicles(){
           <td><div class="rgrant">${[["inv","盤點",a.canInv],["fleet","車輛",a.canFleet]].map(([k,t,on])=>{
               const self=me&&me.id===a.id;
               const mayGrant=(k==="inv")?(me&&me.canInv!==false):(me&&me.canFleet!==false);
-              const no=cant.length||(self&&on)||!mayGrant;
+              const no=cant.length||(self&&on)||!mayGrant||!isAdm();
               return `<button aria-pressed="${on}" ${no?"disabled":""}
                 title="${cant.length?"這個人還管著你沒有的區，不能更動"
                         :(self&&on?"不能關掉自己的權限"
@@ -5433,12 +5501,12 @@ function viewVehicles(){
                 onclick="toggleApp('${a.id}','${k}',${on?"false":"true"})">${t}</button>`;
             }).join("")}</div></td>
           <td class="n" style="white-space:nowrap">
-            <button class="btn ghost tiny" onclick="resetPin('${a.id}')">改PIN</button>
-            ${me&&me.id===a.id?"":(cant.length
+            ${isAdm()||(me&&me.id===a.id)?`<button class="btn ghost tiny" onclick="resetPin('${a.id}')">改PIN</button>`:""}
+            ${me&&me.id===a.id||!isAdm()?"":(cant.length
               ? `<span class="lbl">不可刪除</span>`
               : `<button class="btn ghost tiny" onclick="delAdmin('${a.id}')">刪除</button>`)}</td></tr>`;}).join("")}
       </table></div>
-      <div class="bd" style="border-top:1px solid var(--line2)">
+      ${isAdm()?`<div class="bd" style="border-top:1px solid var(--line2)">
         <div class="lbl" style="margin-bottom:9px">新增操作者到<b style="color:var(--ink)">${regName(REG)}</b>（建立後可以再加開其他區）</div>
         <label class="f"><span class="lbl">姓名</span>
           <input type="text" value="${esc(setup.name)}" placeholder="例：冠揚" onchange="setup.name=this.value"></label>
@@ -5450,8 +5518,31 @@ function viewVehicles(){
             <input type="password" inputmode="numeric" maxlength="4" class="num" style="text-align:center;letter-spacing:.4em"
               value="${setup.pin2}" placeholder="••••" onchange="setup.pin2=this.value"></label></div>
         <button class="btn block" onclick="addAdmin()">新增操作者</button>
-      </div>`,
+      </div>`:`<div class="bd" style="border-top:1px solid var(--line2)"><div class="lbl">新增帳號、改角色、重設別人的 PIN、調整權限，都只有系統管理員或執行長能做。</div></div>`}
+      ${isLead()?`<div class="bd" style="border-top:1px solid var(--line2)">
+        <button class="btn ghost sm" onclick="auditToggle()">${AUDIT?"收起":"看"}帳號異動紀錄</button>
+        ${AUDIT?auditHTML():""}</div>`:""}`,
       "只能加開或收回你自己管得到的區；對方還管著你沒有的區時，不能刪除也不能改他的 PIN。「可管系統」決定這個人在設備盤點與車輛管理裡各自有沒有管理權限，關掉之後他不會出現在該系統的登入名單上。")}
+
+    ${sect("void","作廢紀錄",VOIDS?`${VOIDS.length} 筆`:"點開查看",`
+      <div class="bd">
+        ${VOIDS?(VOIDS.length?VOIDS.map(v=>`<div style="padding:9px 0;border-bottom:1px solid var(--line2);font-size:13.5px;line-height:1.6">
+            <b>${esc(v.sum)}</b><br>
+            <span class="lbl">${esc(String(v.at||"").slice(0,16).replace("T"," "))}　·　${esc(v.by)}　·　原因：${esc(v.reason)}</span></div>`).join("")
+          :`<div class="lbl">還沒有作廢過任何紀錄。</div>`)
+          :`<button class="btn ghost sm" onclick="voidLoad()">載入作廢紀錄</button>`}
+      </div>`,
+      "出入庫、盤點單、倉庫盤點作廢時都要填原因；整筆資料會留底（誰、何時、為什麼），不會真的消失。")}
+
+    ${sect("keep","資料保存年限","正常半年・異常一年",`
+      <div class="bd" style="line-height:1.85;font-size:13.5px">
+        <b>外勤盤點單、倉庫盤點單</b>：整張都正常的保存 <b>6 個月</b>；有異常或缺失（遺失、短缺、損壞、多出、找不到、位置不符、倉庫盤差）的保存 <b>12 個月</b>。每台車最新一張一定會留著。<br>
+        <b>異常項目的照片</b>跟著盤點單留 12 個月；正常項目的照片只留最新 ${KEEP} 組。<br>
+        <b>處理完的警示、作廢留底</b>：保存 12 個月。<br>
+        <b>不會清掉</b>：出入庫紀錄、設備履歷、校驗／修護／停用／報廢紀錄（品質紀錄與月報表的來源）。<br>
+        系統每天會自動檢查一次，也可以現在手動清理。
+        ${isLead()?`<div style="margin-top:12px"><button class="btn ghost sm" onclick="retentionRun()">現在清理一次過期資料</button></div>`:""}
+      </div>`)}
   </div>`;
 }
 
@@ -5628,10 +5719,12 @@ function okView(key){
   window.scrollTo(0,0); render();
 }
 async function okOne(key){
+  if(!isMgr()) return toast("覆核要由主管或執行長的帳號操作");
   const x=okTodo().find(y=>y.key===key); if(!x) return;
   await isoDo(()=>okRpc(x),"已確認"); okPick.delete(key);
 }
 async function okBatch(){
+  if(!isMgr()) return toast("覆核要由主管或執行長的帳號操作");
   const xs=okTodo().filter(x=>okPick.has(x.key)&&!x.own&&!x.noBatch);
   if(!xs.length) return toast("請先勾選要確認的紀錄");
   if(!confirm(`確認這 ${xs.length} 筆紀錄？\n會以你的名字（${me?me.name:""}）簽主管確認。`)) return;
@@ -5655,7 +5748,7 @@ function viewOkList(){
     <div class="bd" style="padding:12px 14px">
       <div class="lbl" style="line-height:1.7;margin-bottom:10px">可以直接按「確認」，或勾選多筆一次確認；想先看內容就按「看」，會跳到那筆的詳細頁。
         自己做的紀錄不能自己確認，要請另一位主管。</div>
-      ${can.length?`<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px" class="noprint">
+      ${can.length&&isMgr()?`<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px" class="noprint">
         <button class="btn sm ghost" onclick="okPickAll(${okPick.size<can.length})">${okPick.size<can.length?"全選":"全部取消"}</button>
         <button class="btn sm amber" ${okPick.size?"":"disabled"} onclick="okBatch()">${okPick.size?`確認勾選的 ${okPick.size} 筆`:"先勾選要確認的"}</button>
       </div>`:""}
@@ -5669,6 +5762,7 @@ function viewOkList(){
             <button class="btn tiny ghost" onclick="okView('${x.key}')">看</button>
             ${x.t==="scrap"?`<button class="btn tiny amber" onclick="okView('${x.key}')">去核准</button>`
               :x.own?`<span class="okown">自己做的</span>`
+              :!isMgr()?`<span class="okown">需主管確認</span>`
               :`<button class="btn tiny amber" onclick="okOne('${x.key}')">確認</button>`}</span>
         </div>`).join("")}</div>`).join("")}
     </div></div>`;
@@ -5785,7 +5879,8 @@ function viewEqDetail(){
         ｜呈報人 ${esc(open.by_name)}　${dOnly(open.by_date)}<br>
         事由：${esc(open.reason)||"—"}
         <div style="margin-top:9px;display:flex;gap:7px;flex-wrap:wrap">
-          <button class="btn tiny amber" onclick="scrapOk('${open.id}')">核准報廢</button>
+          ${isCeo()?`<button class="btn tiny amber" onclick="scrapOk('${open.id}')">核准報廢</button>`
+            :`<span class="lbl" style="align-self:center">要由執行長核准</span>`}
           <button class="btn tiny ghost" onclick="printWhat='scrap:${open.id}';render()">列印呈報單</button>
           <button class="btn tiny ghost" onclick="isoDo(()=>rpc('eq_scrap_delete',{p_token:token,p_id:'${open.id}'}),'已撤回')">撤回</button>
         </div></div>`:""}
@@ -6429,6 +6524,7 @@ async function scrapSave(){ const R=scrapNew; if(!R)return;
   if(!R.reason.trim()) return toast("請填呈報事由");
   await isoDo(async()=>{ await rpc("eq_scrap_add",{p_token:token,p:R}); scrapNew=null; },"已送出呈報"); }
 function scrapOk(id){
+  if(!isCeo()) return toast("報廢要由執行長核准");
   if(!confirm("核准這張報廢呈報單？\n核准後設備狀態會變成報廢，無法復原。"))return;
   isoDo(()=>rpc("eq_scrap_approve",{p_token:token,p_id:id}),"已核准報廢"); }
 
@@ -6530,6 +6626,7 @@ function viewCardDetail(){
               me&&me.name===l.mgr_name?`<br><button class="btn tiny ghost noprint" onclick="logOkUndo('${l.id}',${svc})">撤回</button>`:""}`
              :(me&&String(l.person||"").trim()===me.name
                ?`<span class="noprint" style="font-size:11.5px;color:var(--muted)">自己做的，請另一位主管簽</span>`
+               :!isMgr()?`<span class="noprint" style="font-size:11.5px;color:var(--muted)">待主管簽</span>`
                :`<button class="btn tiny amber noprint" onclick="${svc
                  ?`isoDo(()=>rpc('svc_confirm',{p_token:token,p_id:'${String(l.id).slice(4)}'}),'已確認')`
                  :`isoDo(()=>rpc('log_confirm',{p_token:token,p_id:'${l.id}'}),'已確認')`}">確認</button>`)}</td>
@@ -6734,6 +6831,7 @@ function okLocal(ts){ if(!ts) return ""; const d=new Date(ts); if(isNaN(d)) retu
   const p=n=>String(n).padStart(2,"0");
   return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; }
 async function recOk(undo){
+  if(!isMgr()) return toast("覆核要由主管或執行長的帳號操作");
   const t=recOpen.t, id=recOpen.id;
   if(undo&&!confirm("撤回你的主管確認？")) return;
   await isoDo(()=>rpc("rec_confirm",{p_token:token,p_kind:t,p_id:id,p_undo:!!undo}),undo?"已撤回確認":"已確認");
@@ -6786,7 +6884,8 @@ function viewRec(){
           :(me&&String(r.person||"").trim()===me.name
             ?`<span style="font-size:13px;color:var(--muted)">尚未確認・這筆是你做的，要請另一位主管確認</span>`
             :`<span style="font-size:13px;color:var(--alert)">尚未確認</span>
-              <button class="btn tiny amber" style="margin-left:auto" onclick="recOk(false)">主管確認</button>`)}
+              ${isMgr()?`<button class="btn tiny amber" style="margin-left:auto" onclick="recOk(false)">主管確認</button>`
+                :`<span style="margin-left:auto;font-size:12px;color:var(--muted)">需主管確認</span>`}`)}
       </div>
       <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap" class="noprint">
         <button class="btn sm amber" onclick="printWhat='r${t}:${r.id}';window.scrollTo(0,0);render()">列印這筆${nm}</button>
