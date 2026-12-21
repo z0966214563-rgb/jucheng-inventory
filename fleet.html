@@ -1044,7 +1044,7 @@ function applyState(st,urls){
             ts:new Date(t.created_at).getTime()};
   });
   N.services=(st.services||[]).map(x=>({id:x.id,vehicle:x.code,date:x.date,odo:x.odo,
-    next:x.next,note:x.note,person:x.person,
+    next:x.next,note:x.note,person:x.person,no:x.no||"",
     items:(x.items||[]).map(i=>({name:i.name||"",qty:Number(i.qty)||0,price:Number(i.price)||0})),
     total:Number(x.total)||0, receipt:x.receipt||null, receipt2:x.receipt2||null,
     receiptUrl:(urls||{})[x.receipt]||null, receiptUrl2:(urls||{})[x.receipt2]||null}));
@@ -2250,7 +2250,9 @@ function viewService(){
   const odoNum=parseInt(svc.odo)||0;
   const autoNext=odoNum?odoNum+(v?intervalOf(v):S.settings.interval):0;
   /* 保養紀錄：可以只看某一台車、照時間或照車別排 */
-  const svAll=S.services.filter(x=>!svVeh||x.vehicle===svVeh).slice()
+  const q=(svQ||"").trim().toLowerCase();
+  const svAll=S.services.filter(x=>(!svVeh||x.vehicle===svVeh)
+      &&(!q||String(x.no||"").toLowerCase().includes(q)||String(x.note||"").toLowerCase().includes(q))).slice()
     .sort((a,b)=>svSort==="veh"
       ? (byCode({code:a.vehicle},{code:b.vehicle})||(b.date||"").localeCompare(a.date||""))
       : ((b.date||"").localeCompare(a.date||"")));
@@ -2259,7 +2261,7 @@ function viewService(){
     const head=`<div class="svr${open?" open":""}"><button class="svh" onclick="toggleSvc('${x.id}')">
       <span class="fcode sm">${esc(x.vehicle)}</span>
       <span class="cbd"><b style="font-size:15px">${esc(svcSummary(x))||"定期保養"}</b>
-        <i>${x.date}　·　${km(x.odo)} km　·　下次 ${km(x.next)}　·　${esc(x.person||"—")}</i></span>
+        <i>${x.no?esc(x.no)+"　·　":""}${x.date}　·　${km(x.odo)} km　·　下次 ${km(x.next)}　·　${esc(x.person||"—")}</i></span>
       <span class="shx">${open?"▾":"▸"}</span></button>`;
     if(!open) return head+`</div>`;
     const its=ed?editSvc.items:(x.items||[]);
@@ -2309,11 +2311,13 @@ function viewService(){
           return `<button class="mvchip" aria-pressed="${svVeh===v.code}" onclick="svVeh='${esc(v.code)}';openSvc=null;render()">${
             esc(v.code)}<span class="c">${n}</span></button>`;}).join("")}
       </div>
+      <div class="bd" style="padding-bottom:0"><input type="text" placeholder="輸入單據編號找保養單，例如 保-I-2026-01" value="${esc(svQ||"")}"
+        onchange="svQ=this.value;openSvc=null;render()" style="max-width:340px"></div>
       ${svVeh?"":`<div class="bd" style="padding-top:0"><div class="iseg" style="margin:0;max-width:240px">
         <button aria-pressed="${svSort!=="veh"}" onclick="svSort='time';render()">依時間</button>
         <button aria-pressed="${svSort==="veh"}" onclick="svSort='veh';render()">依車別</button></div></div>`}
       ${svAll.length?`<div class="bd nopad">${list}</div>`
-        :`<div class="empty">${svVeh?esc(svVeh)+" 車還沒有保養紀錄。":"還沒有保養紀錄。"}</div>`}</div></div>`:`
+        :`<div class="empty">${q?"找不到符合「"+esc(svQ)+"」的保養單。":svVeh?esc(svVeh)+" 車還沒有保養紀錄。":"還沒有保養紀錄。"}</div>`}</div></div>`:`
     ${due.length?`<div class="card"><div class="hd"><h2>該保養的車</h2>
       <span class="lbl" style="margin-left:auto">點一台直接帶入</span></div>
       <div class="bd"><div class="chips">${due.map(x=>{const st=statusOf(x);
@@ -2349,7 +2353,7 @@ function viewService(){
     </div></div>`}
   </div>`;
 }
-let svcView="new", svVeh=null, svSort="time";
+let svcView="new", svVeh=null, svSort="time", svQ="";
 async function addSvc(){
   const v=vehOf(svc.vehicle); if(!v)return toast("請選擇車輛");
   const odo=parseInt(svc.odo)||0;
