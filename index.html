@@ -1817,7 +1817,7 @@ async function hdrRegion(k){
   draft=null; resume=null;
   // ISO 的資料是一次抓一區的，換區一定要丟掉重抓，不然畫面會留著上一區的儀器與履歷
   ISO=null; isoUrls={}; eqOpen=null; eqEdit=null; cardOpen=null; cardEdit=null; recOpen=null;
-  printWhat=null; lostPick=null; openSku=null; unitEdit=null; mvClearUnits();
+  printWhat=null; VT={}; lostPick=null; openSku=null; unitEdit=null; mvClearUnits();
   WH=null; whForm=null; whOpenId=null; ALERTS=null; VOIDS=null;
   resetView();
   saveReg(k); S=blankState(); render();
@@ -6612,11 +6612,12 @@ function viewCardDetail(){
       :""}
 
     <h3 style="font-size:14px;font-weight:900;margin:20px 0 8px">保養維護紀錄</h3>
-    ${lg.length?`<table class="kv"><tr><th style="width:15%">日期</th><th style="width:auto">保養維護記錄</th>
+    ${lg.length?`<table class="kv"><tr><th style="width:13%">日期</th><th style="width:15%">單據編號</th><th style="width:auto">保養維護記錄</th>
         <th style="width:16%">維護人</th><th style="width:20%">主管</th><th class="noprint" style="width:1%"></th></tr>
       ${lg.map(l=>{const svc=l.kind==="svc";
         return `<tr>
         <td class="num">${dOnly(l.log_date)}</td>
+        <td class="num" style="font-size:12px">${esc(l.no||"")||"—"}</td>
         <td>${esc(l.content)}${l.kind==="insp"?` <span class="ipill grey">巡檢</span>`:""}${svc?` <span class="tag m">車輛系統</span>`:""}${
           LOGSRC[l.src]?` <span class="ipill grey">${LOGSRC[l.src]}</span>`:""}</td>
         <td>${esc(l.person)||"—"}</td>
@@ -6659,7 +6660,8 @@ function viewCardDetail(){
      :`<button class="btn sm amber noprint" style="margin-top:11px" onclick="logOpen()">＋ 新增保養紀錄</button>`}
 
     <div style="margin-top:18px;padding-top:13px;border-top:1px solid var(--line2)" class="noprint">
-      <button class="btn sm ghost" onclick="printWhat='0501:${c.id}';render()">列印 QP-05-01</button>
+      <button class="btn sm ghost" onclick="printWhat='0501:${c.id}';render()">列印 QP-05-01${c.kind==="veh"?"（保養紀錄）":""}</button>
+      ${c.kind==="veh"?`<button class="btn sm ghost" style="margin-left:7px" onclick="printVeh('${c.id}',20)">列印 出車紀錄表</button>`:""}
     </div>
   </div></div>`;
 }
@@ -6918,6 +6920,7 @@ function viewPrint(){
   else if(k==="1602") body=pf1602(arg);
   else if(k==="1603") body=pf1603(parseInt(arg,10));
   else if(k==="0501") body=pf0501(arg);
+  else if(k==="vtrip")body=pfVehTrips(arg);
   else if(k==="0502") body=pf0502(arg);
   else if(k==="scrap")body=pfScrap(arg);
   else if(k==="rcal") body=pfRec("cal",arg);
@@ -6926,6 +6929,9 @@ function viewPrint(){
     <div class="noprint" style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
       <button class="btn sm ghost" onclick="printWhat=null;render()">← 返回</button>
       <button class="btn sm amber" onclick="window.print()">列印</button>
+      ${k==="vtrip"&&VT[arg]?`<select style="width:auto" onchange="printVeh('${arg}',+this.value)">
+        ${[10,20,30,50].map(n=>`<option value="${n}" ${VT[arg].n===n?"selected":""}>出車紀錄 ${n} 筆</option>`).join("")}
+      </select>`:""}
       ${k==="1603"?`<select style="width:auto" onchange="printWhat='1603:'+this.value;render()">
         ${[0,1,2].map(d=>{const y=new Date(isoToday()).getFullYear()+d-1;
           return `<option value="${y}" ${String(y)===arg?"selected":""}>${y} 年度</option>`;}).join("")}
@@ -7063,6 +7069,39 @@ function pf1603(Y){
         計劃：${SY["○"]}　　實施：${SY["⊕"]}（準時校驗即在 ${SY["○"]} 內打十字）　　新購：${SY["◎"]}（以原廠證明視為已校）</td></tr>
     </table></div>`;
 }
+/* 出車紀錄表：跟保養紀錄（QP-05-01）分開印。列印前才跟資料庫要最近 n 筆，存在 VT 裡 */
+let VT={};
+async function printVeh(id,n){
+  const c=cardById(id); if(!c) return;
+  try{
+    const rows=await rpc("iso_veh_trips",{p_token:token,p_region:REG,p_code:c.veh_code,p_limit:n});
+    VT[id]={n,rows:Array.isArray(rows)?rows:[]};
+  }catch(e){ VT[id]={n,rows:[],err:String(e&&e.message||e)}; toast("出車紀錄讀取失敗"); }
+  printWhat="vtrip:"+id; window.scrollTo(0,0); render();
+}
+function pfVehTrips(cardId){
+  const c=cardById(cardId), v=VT[cardId]; if(!c||!v) return "";
+  const rows=v.rows.concat(Array(Math.max(0,8-v.rows.length)).fill(null));
+  return `<div class="iso-form">${pfHead("QP-05-01 附表")}
+    <div class="ft">車 輛 出 車 紀 錄 表</div>
+    <table class="pf">
+      <tr><td class="hd">車　輛</td><td class="l mo">車-${esc(c.veh_code)}${c.plate?"（"+esc(c.plate)+"）":""}</td>
+          <td class="hd">負責人</td><td class="l">${esc(c.owner_name)||"—"}</td></tr>
+    </table>
+    <table class="pf" style="margin-top:9px">
+      <tr><th style="width:14%">日　期</th><th style="width:9%">時　間</th><th style="width:16%">駕駛人</th>
+          <th style="width:13%">組　別</th><th style="width:16%">出車前里程</th><th style="width:16%">出車里程</th>
+          <th style="width:16%">行駛(km)</th></tr>
+      ${rows.map(t=>t?`<tr><td class="mo">${dOnly(t.date)}</td><td class="mo">${esc(t.time||"")}</td>
+        <td>${esc(t.person||"")}</td><td>${esc(t.crew||"")}</td>
+        <td class="mo">${(+t.prev_odo).toLocaleString()}</td><td class="mo">${(+t.odo).toLocaleString()}</td>
+        <td class="mo">${Math.max(0,t.odo-t.prev_odo).toLocaleString()}</td></tr>`
+        :`<tr><td class="mo">&nbsp;</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`).join("")}
+    </table>
+    <div style="font-size:11px;color:#555;margin-top:6px">最近 ${v.n} 筆出車紀錄（新的在上）。保養紀錄請看 QP-05-01，用「單據編號」對照。${
+      v.err?"　出車紀錄沒讀到，可能沒有車輛管理的權限。":""}</div>
+    ${pfSig}</div>`;
+}
 function pf0501(cardId){
   const c=cardById(cardId); if(!c) return "";
   const lg=logsOf(cardId).slice().reverse();
@@ -7071,7 +7110,7 @@ function pf0501(cardId){
     <div class="ft">設 備 履 歷 與 維 修 紀 錄 表</div>
     <table class="pf">
       <tr><td class="hd">設備名稱</td><td class="l">${esc(c.name)}</td>
-          <td class="hd">機器編號</td><td class="l mo">${c.kind==="veh"?"車-"+esc(c.veh_code):"—"}</td></tr>
+          <td class="hd">機器編號</td><td class="l mo">${c.kind==="veh"?"車-"+esc(c.veh_code)+(c.plate?"（"+esc(c.plate)+"）":""):"—"}</td></tr>
       <tr><td class="hd">製造廠商</td><td class="l">${esc(c.maker)||"—"}</td>
           <td class="hd">購入日期</td><td class="l mo">${dOnly(c.buy_date)||"—"}</td></tr>
       <tr><td class="hd">保管單位</td><td class="l">${esc(c.keeper)}</td>
@@ -7080,9 +7119,10 @@ function pf0501(cardId){
           <td class="l" colspan="3" style="height:54px;vertical-align:top;padding-top:5px">${esc(packText(c))||"—"}</td></tr>
     </table>
     <table class="pf" style="margin-top:9px">
-      <tr><th style="width:15%">日　期</th><th style="width:49%">保養維護記錄</th>
-          <th style="width:18%">維護人簽名</th><th style="width:18%">主管簽名</th></tr>
+      <tr><th style="width:12%">日　期</th><th style="width:15%">單據編號</th><th style="width:36%">保養維護記錄</th>
+          <th style="width:18%">維護人簽名</th><th style="width:19%">主管簽名</th></tr>
       ${rows.map(l=>`<tr><td class="mo">${l?dOnly(l.log_date):"&nbsp;"}</td>
+        <td class="mo" style="font-size:11px">${l?esc(l.no||""):""}</td>
         <td class="l">${l?esc(l.content):""}</td><td>${l?esc(l.person):""}</td>
         <td>${l&&l.mgr_name?esc(l.mgr_name):""}</td></tr>`).join("")}
     </table></div>`;
