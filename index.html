@@ -3855,7 +3855,7 @@ const REASONS={
        {r:"盤盈調整",wh:1,car:0} ],
   out:[{r:"遺失",wh:-1,car:1,needV:true},
        {r:"損壞",wh:-1,car:1,needV:true},
-       {r:"配發到車上",wh:-1,car:1,needV:true,trackOnly:true},
+       {r:"配發到車上",wh:-1,car:1,needV:true},
        {r:"個人用品",wh:-1,car:0},
        {r:"工具製作領料",wh:-1,car:0},
        {r:"盤虧調整",wh:-1,car:0} ]
@@ -3961,7 +3961,7 @@ function moveFormHTML(){
         <select onchange="setMv('reason',this.value)">${REASONS[mv.type].map(x=>
           `<option ${x.r===mv.reason?"selected":""}>${x.r}</option>`).join("")}</select></label>
       ${mv.reason==="配發到車上"?`<div class="lbl" style="margin:-4px 0 12px;line-height:1.7">
-        把公司庫存的某幾台放到車上（品項只列有編號的）。勾選要配發的編號；之後要收回公司用「入庫 → 車輛多出繳回」。</div>`:""}
+        把公司庫存放到車上。有編號的品項勾選要配發的編號；耗材（沒編號）填數量，公司庫存會減少、那台車的車上數量增加。之後要收回公司用「入庫 → 車輛多出繳回」。</div>`:""}
       ${d.needV?`<div class="lbl" style="margin-bottom:6px">
           ${d.car>0?"哪一台車（補到這台車上）":"哪一台車繳回"}</div>
         <div class="chips" style="margin-bottom:13px">${VEH().map(x=>
