@@ -975,17 +975,34 @@ async function bgPump(){
 }
 try{ window.addEventListener("online",()=>bgPump()); }catch(e){}
 
+/* 取得照片網址。分批取（一批 60 張），某一批失敗不影響其他批；失敗原因記在 signErr，畫面上會顯示 */
+let signErr="";
 async function signUrls(paths){
   const list=[...new Set(paths.filter(Boolean))];
   if(!list.length) return {};
-  try{
-    const res=await fetch(`${SB_URL}/storage/v1/object/sign/${BUCKET}`,
-      {method:"POST",headers:H,body:JSON.stringify({paths:list,expiresIn:3600})});
-    if(!res.ok) return {};
-    const arr=await res.json(), map={};
-    arr.forEach(x=>{const u=x.signedURL||x.signedUrl; if(u) map[x.path]=SB_URL+"/storage/v1"+u;});
-    return map;
-  }catch(e){ return {}; }
+  const chunks=[]; for(let i=0;i<list.length;i+=60) chunks.push(list.slice(i,i+60));
+  const map={}; let err="";
+  await Promise.all(chunks.map(async ch=>{
+    try{
+      const res=await fetch(`${SB_URL}/storage/v1/object/sign/${BUCKET}`,
+        {method:"POST",headers:H,body:JSON.stringify({paths:ch,expiresIn:3600})});
+      if(!res.ok){ let t=""; try{ t=(await res.text()).slice(0,120); }catch(e){} err=`HTTP ${res.status} ${t}`; return; }
+      const arr=await res.json();
+      arr.forEach(x=>{ const u=x.signedURL||x.signedUrl;
+        if(u) map[x.path]=SB_URL+"/storage/v1"+u; else if(x.error) err=String(x.error).slice(0,80); });
+    }catch(e){ err=String(e&&e.message||e).slice(0,100); }
+  }));
+  signErr=err;
+  return map;
+}
+/* 保養單照片沒出來時，重新取一次（只取這一筆的 1～2 張） */
+async function svcResign(id){
+  const x=(S.services||[]).find(y=>y.id===id); if(!x) return;
+  const m=await signUrls([x.receipt,x.receipt2]);
+  if(m[x.receipt]) x.receiptUrl=m[x.receipt];
+  if(x.receipt2&&m[x.receipt2]) x.receiptUrl2=m[x.receipt2];
+  if(!x.receiptUrl) toast("照片還是讀不到"+(signErr?"："+signErr:""));
+  render();
 }
 const save=async()=>{};        // 資料即時寫入雲端
 function prune(){}             // 照片保留由資料庫處理
@@ -2272,6 +2289,9 @@ function viewService(){
             <img class="rcptimg" src="${x.receiptUrl}" onclick="window.open('${x.receiptUrl}','_blank')">
             ${x.receiptUrl2?`<img class="rcptimg" src="${x.receiptUrl2}" onclick="window.open('${x.receiptUrl2}','_blank')">`:""}
           </div></div>`:""}
+      ${x.receipt&&!x.receiptUrl?`<div style="margin-top:13px"><div class="lbl" style="margin-bottom:6px">保養單照片（有登記，但這次沒有讀出來）</div>
+          <button class="btn ghost tiny" onclick="svcResign('${x.id}')">重新讀取照片</button>
+          ${signErr?`<div class="lbl" style="margin-top:6px;color:var(--bad)">原因：${esc(signErr)}</div>`:""}</div>`:""}
       <div style="margin-top:12px;text-align:right">
         <button class="btn ghost tiny" style="color:var(--bad);border-color:var(--bad-line)" onclick="delSvc('${x.id}')">作廢這筆保養</button></div>
     </div></div>`;
