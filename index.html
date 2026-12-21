@@ -752,7 +752,7 @@ tr.voff td:first-child{opacity:.6}
 .vsw{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;cursor:pointer;color:var(--ink)}
 .vsw input{width:16px;height:16px;flex:none}
 /* ---- 外勤：選編號 ---- */
-.uslot{background:#F7F8FA;border-bottom:1px solid var(--line2);padding:10px 12px 11px}
+.uslot{background:#F7F8FA;border-bottom:1px solid var(--line2);padding:10px 12px 11px;margin-top:-1px}
 .uslot .ulead{font-size:12.5px;font-weight:700;color:var(--ink);margin-bottom:8px;line-height:1.5}
 .uslot .ulead i{display:block;font-style:normal;font-size:11.5px;font-weight:400;
   color:var(--muted);margin-top:2px}
@@ -1437,8 +1437,7 @@ function uslotHTML(r){
       <select onchange="setUslot('${r.rid}',${i},this.value)">
         <option value="" ${v?"":"selected"}>請選編號…</option>
         ${list.map(u=>`<option value="${u.id}" ${v===u.id?"selected":""}
-          ${used.indexOf(u.id)>=0&&v!==u.id?"disabled":""}>${esc(u.no)}${
-          u.brand||u.spec?`　${esc([u.brand,u.spec].filter(Boolean).join(" "))}`:""}</option>`).join("")}
+          ${used.indexOf(u.id)>=0&&v!==u.id?"disabled":""}>${esc(u.no)}</option>`).join("")}
         <option value="__none" ${v==="__none"?"selected":""}>⚠ 車上找不到</option>
       </select>
     </label>`).join("")}
@@ -2292,7 +2291,6 @@ function rowHTML(r){
   const meta = dv ? `標配 ${r.std}　·　${s.type==="損壞"?"壞":s.type==="多出"?"多":"少"} ${dv} 個`
                   : `標配 ${r.std}`;
   return `<div>
-    ${needU?uslotHTML(r):""}
     <div class="row">
       ${shotCell}
       <div class="info"><div class="nm">${r.name} ${tags}</div>
@@ -2303,7 +2301,7 @@ function rowHTML(r){
         <button class="pk bad ${s.status==="abnormal"?"on":""}" ${lock?"disabled":""}
           onclick="markBad('${r.rid}')">${s.status==="abnormal"?(s.type||"選類型"):"異常"}</button>
       </div>
-    </div>${panel}</div>`;
+    </div>${needU?uslotHTML(r):""}${panel}</div>`;
 }
 // 畫面上輸入的是「差幾個」，內部仍換算成實際數量
 function deltaOf(r,s){
