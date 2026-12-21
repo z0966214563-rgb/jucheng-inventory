@@ -1817,7 +1817,7 @@ async function hdrRegion(k){
   draft=null; resume=null;
   // ISO 的資料是一次抓一區的，換區一定要丟掉重抓，不然畫面會留著上一區的儀器與履歷
   ISO=null; isoUrls={}; eqOpen=null; eqEdit=null; cardOpen=null; cardEdit=null; recOpen=null;
-  printWhat=null; VT={}; lostPick=null; openSku=null; unitEdit=null; mvClearUnits();
+  printWhat=null; VT={}; lostPick=null; fulPick=null; openSku=null; unitEdit=null; mvClearUnits();
   WH=null; whForm=null; whOpenId=null; ALERTS=null; VOIDS=null;
   resetView();
   saveReg(k); S=blankState(); render();
@@ -2948,6 +2948,7 @@ function needBySku(){const m={};
 
 /* ---- 頁面①：待補料清單 ＋ 採購建議 ---- */
 function viewRestock(){
+  if(fulPick) return `<div class="wrap wide">${fulPanel()}</div>`;
   const g=needByVehicle(), bySku=needBySku(), all=needList();
   const cars=VEH().filter(v=>g[v]&&g[v].length);
   const short=bySku.filter(b=>(S.warehouse[b.sku]||0)<b.qty);
@@ -2996,7 +2997,7 @@ function viewRestock(){
             <div class="nq"><b>${n.qty}</b><i>要補</i></div>
             <div class="nw ${lack?"bad":""}"><b>${h}</b><i>倉庫</i></div>
             <button class="btn ${can?"amber":"ghost"} tiny" ${can?"":"disabled"}
-              onclick="fulfillItem('${v}','${n.itemId}','${esc(n.sku)}')">${can?"補":"無貨"}</button>
+              onclick="${trackedOf(n.itemId)?`fulOpen('${v}','${n.itemId}','${esc(n.sku)}',${n.qty})`:`fulfillItem('${v}','${n.itemId}','${esc(n.sku)}')`}">${can?(trackedOf(n.itemId)?"選編號補":"補"):"無貨"}</button>
             ${n.auto?`<button class="btn ghost tiny" onclick="skipNeed('${v}','${n.itemId}','${esc(n.sku)}','need',${n.qty})">不用補</button>`
               :`<button class="btn ghost tiny" onclick="delManual('${n.id}')">刪</button>`}
           </div>`;}).join("")}</div></div>`;}).join("")}
@@ -3141,17 +3142,67 @@ function buyCard(low){
       ${low.length>10?`<div class="bd"><span class="lbl">還有 ${low.length-10} 項，到「庫存」看完整清單</span></div>`:""}
     </div></div>`;
 }
+/* 有編號的品項補料：由管理者選要補公司庫存裡的哪一台 */
+let fulPick=null;
+const trackedNeeds=v=>needList().filter(n=>(!v||n.vehicle===v)&&trackedOf(n.itemId));
+function fulCands(itemId){
+  return UNITS().filter(u=>u.itemId===itemId&&!u.loc&&u.status==="use")
+    .sort((a,b)=>a.no.localeCompare(b.no,"zh-Hant",{numeric:true}));
+}
+function fulOpen(veh,itemId,name,need){
+  if(!fulCands(itemId).length) return toast("公司庫存沒有可以補的編號");
+  fulPick={veh,itemId,name,need,sel:{}}; window.scrollTo(0,0); render();
+}
+function fulToggle(id){
+  const F=fulPick; if(!F) return;
+  const n=Object.keys(F.sel).filter(k=>F.sel[k]).length;
+  if(!F.sel[id]&&n>=F.need) return toast(`${F.veh} 車這項只需要補 ${F.need} 個`);
+  F.sel[id]=!F.sel[id]; render();
+}
+async function fulSave(){
+  const F=fulPick; if(!F) return;
+  const ids=Object.keys(F.sel).filter(k=>F.sel[k]);
+  if(!ids.length) return toast("請勾選要補哪一台");
+  await guard(async()=>{
+    const n=await rpc("mgr_fulfill_item",{p_token:token,p_vehicle:F.veh,p_item:F.itemId,p_units:ids});
+    fulPick=null; await reload(); render();
+    toast(`${F.veh} 車 ${F.name} 已補 ${n} 個`);
+  });
+}
+function fulPanel(){
+  const F=fulPick; if(!F) return "";
+  const c=fulCands(F.itemId), n=Object.keys(F.sel).filter(k=>F.sel[k]).length;
+  return `<div class="card" style="border-color:var(--amber)">
+    <div class="hd"><h2>${esc(F.veh)} 車補「${esc(F.name)}」要選哪一台？</h2>
+      <button class="btn tiny ghost" style="margin-left:auto" onclick="fulPick=null;render()">取消</button></div>
+    <div class="bd">
+      <div class="warnbox">這個品項用編號管理，從<b>公司庫存</b>勾選要放到 ${esc(F.veh)} 車的那一台
+        （要補 ${F.need} 個，已選 ${n} 個）。確認後會留出庫紀錄，編號會登記在 ${esc(F.veh)} 車。</div>
+      ${c.map(u=>`<label style="display:flex;align-items:center;gap:9px;background:#fff;
+          border:1px solid ${F.sel[u.id]?"var(--amber)":"var(--line)"};border-radius:3px;
+          padding:10px 12px;margin-bottom:7px;cursor:pointer">
+        <input type="checkbox" ${F.sel[u.id]?"checked":""} style="width:17px;height:17px"
+          onchange="fulToggle('${u.id}')">
+        <span class="num" style="font-weight:600">${esc(u.no)}</span>
+        <span style="color:var(--muted);font-size:13px">${esc([u.brand,u.spec].filter(Boolean).join(" ")||"公司庫存")}</span></label>`).join("")}
+      <button class="btn block amber" onclick="fulSave()">確認補這 ${n} 台</button>
+    </div></div>`;
+}
 async function fulfillAll(){
   const all=needList(), bySku=needBySku();
   const short=bySku.filter(b=>(S.warehouse[b.sku]||0)<b.qty);
   let m=`會一次處理 ${all.reduce((a,n)=>a+n.qty,0)} 件：產生出庫紀錄、從倉庫扣掉、各車在庫補回標配。\n`;
   if(short.length) m+=`\n有 ${short.length} 項倉庫不足（${short.slice(0,3).map(b=>b.sku).join("、")}${
     short.length>3?" 等":""}），這幾項會留在清單上，進貨後再補。\n`;
+  const tn=trackedNeeds();
+  if(tn.length) m+=`\n有 ${tn.length} 項有編號的品項（${tn.slice(0,3).map(n=>n.sku).join("、")}${tn.length>3?" 等":""}）不會自動補，要在清單上個別按「選編號補」，自己選哪一台。\n`;
   if(confirm(m+"\n確定嗎？")) fulfill();
 }
 async function fulfillCar(v){
   const g=needByVehicle()[v]||[];
-  if(confirm(`補 ${v} 車？\n\n會補 ${g.length} 項、共 ${g.reduce((a,n)=>a+n.qty,0)} 件，產生出庫紀錄並扣倉庫。`))
+  const tn=trackedNeeds(v);
+  if(confirm(`補 ${v} 車？\n\n會補 ${g.length-tn.length} 項、共 ${g.filter(n=>!trackedOf(n.itemId)).reduce((a,n)=>a+n.qty,0)} 件，產生出庫紀錄並扣倉庫。`
+      +(tn.length?`\n\n有編號的 ${tn.map(n=>n.sku).join("、")} 不會自動補，請個別按「選編號補」選哪一台。`:"")))
     fulfill(v);
 }
 
