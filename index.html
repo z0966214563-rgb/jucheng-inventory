@@ -5645,7 +5645,27 @@ const stopsOf=id=>((ISO&&ISO.stops)||[]).filter(s=>s.equip_id===id);
 const scrapsOf=id=>((ISO&&ISO.scraps)||[]).filter(s=>s.equip_id===id);
 const CARDS=()=>((ISO&&ISO.cards)||[]);
 const cardById=id=>CARDS().find(c=>c.id===id);
-const logsOf=id=>((ISO&&ISO.logs)||[]).filter(l=>l.card_id===id);
+const logsOf=id=>((ISO&&ISO.logs)||[]).filter(l=>l.card_id===id&&l.src!=="maint");   // 儀器自己的保養（src=maint）不列在卡上
+/* 儀器自己的「保養維護記錄」：履歷卡登保養時勾選儀器後各留一筆，簽名跟著那筆卡上保養 */
+const maintOf=id=>((ISO&&ISO.logs)||[]).filter(l=>l.src==="maint"&&l.equip_id===id)
+  .sort((a,b)=>String(b.log_date).localeCompare(String(a.log_date))||String(b.ord||"").localeCompare(String(a.ord||"")));
+const maintMgr=l=>{ const p=((ISO&&ISO.logs)||[]).find(x=>x.id===l.ref_id); return (p&&p.mgr_name)||l.mgr_name||""; };
+const WAYT={scrap:"報廢",sell:"出售"};
+/* 儀器的異動紀錄（停用、報廢呈報、報廢核准、遺失、找回、恢復使用），印在 QP-16-02 */
+function eventsOf(id){
+  const out=[];
+  stopsOf(id).forEach(s=>out.push({d:dOnly(s.stop_date),k:"停用",
+    t:(s.reason||"")+(s.note?"："+s.note:"")+(s.notify?"；通知 "+s.notify:"")+(s.backup?"；備用 "+s.backup:""),
+    w:(s.person?"停用人 "+s.person:"")+(s.resumed_at?"；"+dOnly(s.resumed_at)+" 恢復使用":"")}));
+  scrapsOf(id).forEach(r=>{
+    out.push({d:dOnly(r.by_date||r.created_at),k:"報廢呈報",
+      t:"事由："+(r.reason||"—")+(r.repair_result?"；送修結果："+r.repair_result:"")+"；處理方式："+(WAYT[r.way]||"報廢")+(r.value?"；估值 "+r.value:""),
+      w:"呈報人 "+(r.by_name||"")});
+    if(r.appr_at) out.push({d:dOnly(r.appr_at),k:"報廢核准",t:"經核准，儀器報廢",w:"核准人 "+(r.appr_name||"")}); });
+  ((ISO&&ISO.logs)||[]).filter(l=>l.equip_id===id&&["lost","found","resume"].includes(l.src)).forEach(l=>
+    out.push({d:dOnly(l.log_date),k:{lost:"遺失",found:"找回",resume:"恢復使用"}[l.src],t:l.content||"",w:l.person||""}));
+  return out.sort((a,b)=>a.d<b.d?-1:a.d>b.d?1:0);
+}
 const isoToday=()=>(ISO&&ISO.today)||new Date().toISOString().slice(0,10);
 const isoDays=(a,b)=>Math.round((new Date(a+"T00:00:00")-new Date(b+"T00:00:00"))/86400000);
 const dOnly=s=>s?String(s).slice(0,10):"";
@@ -5746,7 +5766,7 @@ function okTodo(){
   (ISO.fixes||[]).filter(f=>!f.ok_by).forEach(f=>{ const e=eqById(f.equip_id); if(!e) return;
     out.push({key:"fix:"+f.id,t:"fix",id:f.id,grp:"修護紀錄",date:dOnly(f.fix_date),
       what:`${e.no}　${e.item_name}　${f.content||""}`,no:f.doc_no,person:f.person,own:mine(f.person)}); });
-  (ISO.logs||[]).filter(l=>!l.mgr_name&&l.src!=="fix").forEach(l=>{ const c=cardById(l.card_id); if(!c) return;
+  (ISO.logs||[]).filter(l=>!l.mgr_name&&l.src!=="fix"&&l.src!=="maint").forEach(l=>{ const c=cardById(l.card_id); if(!c) return;
     const svc=l.kind==="svc";
     out.push({key:"log:"+l.id,t:svc?"svc":"log",id:l.id,card:c.id,grp:"保養維護紀錄",date:dOnly(l.log_date),
       what:`${c.name}　${l.content||""}`,tag:svc?"車輛系統":l.kind==="insp"?"巡檢":(LOGSRC[l.src]||""),
@@ -5950,6 +5970,14 @@ function viewEqDetail(){
         </div>`).join("")}</div>`:`<div style="color:var(--muted);font-size:13.5px;padding:6px 0">還沒有校驗紀錄</div>`}
       ${["scrap","lost","out"].includes(e.status)?"":`<button class="btn sm amber noprint" style="margin-top:10px" onclick="calOpen('${e.id}')">＋ 新增校驗紀錄</button>`}
 
+      <h3 style="font-size:14px;font-weight:900;margin:22px 0 8px">保養維護記錄</h3>
+      ${(()=>{ const ms=maintOf(e.id); return ms.length?`<div class="ilist">${ms.map(m=>`<div class="eqrow" style="cursor:default">
+          <span class="eno" style="flex:0 0 78px">${dOnly(m.log_date)}</span>
+          <span class="enm" style="font-size:13px">${esc(m.content)}
+            <br><span class="num" style="font-size:11.5px;color:var(--ink2)">${esc(m.no||"")}</span>
+            <span style="font-size:11.5px;color:var(--muted)">　維護人 ${esc(m.person||"—")}｜${maintMgr(m)?"主管 "+esc(maintMgr(m)):"待主管簽名"}</span></span>
+        </div>`).join("")}</div>`:`<div style="color:var(--muted);font-size:13.5px;padding:6px 0">還沒有保養維護記錄（在設備履歷卡登保養時，勾選這台儀器就會留在這裡）</div>`; })()}
+
       <h3 style="font-size:14px;font-weight:900;margin:22px 0 8px">修護紀錄</h3>
       ${fixes.length?`<div class="ilist">${fixes.map(f=>`<div class="eqrow" style="cursor:default">
           <span class="eno" style="flex:0 0 78px">${dOnly(f.fix_date)}</span>
@@ -5967,8 +5995,17 @@ function viewEqDetail(){
           <span class="enm" style="font-size:13px">${esc(s.reason)}${s.note?"："+esc(s.note):""}
             <br><span style="font-size:11.5px;color:var(--muted)">
             ${s.resumed_at?"已恢復使用":e.status==="scrap"?"之後已報廢":"仍停用中"}${s.notify?"｜通知 "+esc(s.notify):""}${s.backup?"｜備用 "+esc(s.backup):""}
-            ${s.reported?"｜已通報送修":""}</span></span>
+            ${s.reported?"｜已通報送修":""}${s.person?"｜停用人 "+esc(s.person):""}</span></span>
           <span style="flex:0 0 46px">${s.tag_photo?`<button class="btn tiny ghost" onclick="showIso('${s.tag_photo}')">掛牌</button>`:""}</span>
+        </div>`).join("")}</div>`:""}
+
+      ${scrapsOf(e.id).length?`<h3 style="font-size:14px;font-weight:900;margin:22px 0 8px">報廢紀錄</h3>
+        <div class="ilist">${scrapsOf(e.id).map(r=>`<div class="eqrow" style="cursor:default">
+          <span class="eno" style="flex:0 0 78px">${dOnly(r.by_date||r.created_at)}</span>
+          <span class="enm" style="font-size:13px">事由：${esc(r.reason)||"—"}${r.repair_result?"<br>送修結果："+esc(r.repair_result):""}
+            <br><span style="font-size:11.5px;color:var(--muted)">處理方式 ${WAYT[r.way]||"報廢"}${r.value?"｜估值 "+esc(r.value):""}｜呈報人 ${esc(r.by_name||"")}｜${
+              r.appr_at?"核准 "+esc(r.appr_name||"")+"（"+dOnly(r.appr_at)+"）":"待核准"}</span></span>
+          <span style="flex:0 0 auto"><button class="btn tiny ghost" onclick="printWhat='scrap:${r.id}';render()">呈報單</button></span>
         </div>`).join("")}</div>`:""}
 
       <div style="margin-top:20px;padding-top:13px;border-top:1px solid var(--line2)" class="noprint">
@@ -6697,7 +6734,7 @@ function viewCardDetail(){
         <textarea rows="3" oninput="logNew.content=this.value">${esc(logNew.content)}</textarea></label>
       ${(()=>{const es=cardEquip(c); if(!es.length) return "";
         const n=es.filter(e=>logNew.eq&&logNew.eq[e.id]).length;
-        return `<div class="f"><span class="lbl">同時寫進這些儀器的「量具修護記錄」（${n}/${es.length} 台）</span>
+        return `<div class="f"><span class="lbl">同時記在這些儀器自己的「保養維護記錄」（${n}/${es.length} 台）</span>
           <div class="eqpick">${es.map(e=>`<label class="ck"><input type="checkbox" ${logNew.eq&&logNew.eq[e.id]?"checked":""}
               onchange="logNew.eq['${e.id}']=this.checked;render()"><span><b>${esc(e.no)}</b>　${esc(e.item_name)}</span></label>`).join("")}</div>
           <div style="margin-top:6px;display:flex;gap:7px">
@@ -7010,6 +7047,8 @@ function pf1602(id){
   const e=eqById(id); if(!e) return "";
   const cals=calsOf(id).slice().reverse(), fx=fixesOf(id).slice().reverse();
   const pair=[]; for(let i=0;i<Math.max(3,Math.ceil(fx.length/2)*1);i++) pair.push([fx[i*2],fx[i*2+1]]);
+  const mt=maintOf(id).slice().reverse(), mpair=[]; for(let i=0;i<Math.max(3,Math.ceil(mt.length/2));i++) mpair.push([mt[i*2],mt[i*2+1]]);
+  const evs=eventsOf(id);
   return `<div class="iso-form">${pfHead("QP-16-02")}
     <div class="ft">量 測 儀 器 履 歷 表</div>
     <table class="pf">
@@ -7022,6 +7061,15 @@ function pf1602(id){
       <tr><td class="hd">廠　　牌</td><td class="l">${esc(e.brand)||"—"}</td>
           <td class="hd">保管單位</td><td>${esc(e.keeper)}</td>
           <td class="hd">容許誤差值</td><td>${esc(e.tol)||"—"}</td></tr>
+    </table>
+    <table class="pf" style="margin-top:9px">
+      <tr><th colspan="6">量 具 保 養 維 護 記 錄</th></tr>
+      <tr><th style="width:13%">日期</th><th style="width:16%">編號</th><th style="width:21%">內容</th>
+          <th style="width:13%">日期</th><th style="width:16%">編號</th><th style="width:21%">內容</th></tr>
+      ${mpair.map(([a,b])=>`<tr>
+        <td class="mo">${a?dOnly(a.log_date):"&nbsp;"}</td><td class="mo" style="font-size:11px">${a?esc(a.no||""):""}</td><td class="l">${a?esc(a.content):""}</td>
+        <td class="mo">${b?dOnly(b.log_date):""}</td><td class="mo" style="font-size:11px">${b?esc(b.no||""):""}</td><td class="l">${b?esc(b.content):""}</td>
+      </tr>`).join("")}
     </table>
     <table class="pf" style="margin-top:9px">
       <tr><th colspan="6">量 具 修 護 記 錄</th></tr>
@@ -7049,7 +7097,12 @@ function pf1602(id){
           c.impact?`<br>影響評估：${esc(c.impact)}`:""}</td>
         <td class="mo">${esc(c.doc_no)||"—"}</td></tr>`).join("")}
       ${Array(Math.max(0,3-cals.length)).fill('<tr><td class="mo">&nbsp;</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>').join("")}
-    </table></div>`;
+    </table>
+    ${evs.length?`<table class="pf" style="margin-top:9px">
+      <tr><th colspan="4">異 動 紀 錄（停用、報廢、遺失）</th></tr>
+      <tr><th style="width:12%">日期</th><th style="width:12%">事項</th><th>內容</th><th style="width:24%">經辦／核准</th></tr>
+      ${evs.map(v=>`<tr><td class="mo">${v.d}</td><td>${esc(v.k)}</td><td class="l">${esc(v.t)}</td><td>${esc(v.w)}</td></tr>`).join("")}
+    </table>`:""}</div>`;
 }
 /* ---------- 年度校驗計畫（QP-16-03） ----------
    ○ 計劃：年初就固定 ── 「今年以前最後一次校驗日」往後推一個週期，每個週期一個 ○
