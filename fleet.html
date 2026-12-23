@@ -883,9 +883,16 @@ const H={apikey:SB_KEY,Authorization:"Bearer "+SB_KEY,"Content-Type":"applicatio
 
 
 async function rpc(fn,args){
-  const res=await fetch(`${SB_URL}/rest/v1/rpc/${fn}`,
-    {method:"POST",headers:H,body:JSON.stringify(args||{})});
-  const txt=await res.text();
+  const ctl=new AbortController(), tm=setTimeout(()=>ctl.abort(),45000);   // 訊號假連線時不要永遠卡住
+  let res,txt;
+  try{
+    res=await fetch(`${SB_URL}/rest/v1/rpc/${fn}`,
+      {method:"POST",headers:H,signal:ctl.signal,body:JSON.stringify(args||{})});
+    txt=await res.text();
+  }catch(e){
+    if(e&&e.name==="AbortError") throw new Error("網路太慢或訊號不穩，等了 45 秒沒有回應。這次送出可能已經成功，請先到紀錄確認；沒有的話再按一次送出（同一張單不會重複寫入）。");
+    throw e;
+  }finally{ clearTimeout(tm); }
   if(!res.ok){ let m=txt; try{const j=JSON.parse(txt); m=j.message||j.hint||txt;}catch(e){} throw new Error(m); }
   return txt?JSON.parse(txt):null;
 }
@@ -2002,7 +2009,7 @@ async function submitTrip(){
     }
     setProgress("寫入登記…");
     const r=await rpc("fleet_submit",{p:{region:REG,code:v.code,person:draft.person,crew:draft.crew||"",odo,
-      time:nowHM(),slot,photos}});
+      time:nowHM(),slot,photos,uid:draft.uid}});
     v.odo=odo;
     bgClear(); draft=null; setProgress(null); busy=false; render();
     if(r&&r.level!=="ok"){
