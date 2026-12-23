@@ -2311,7 +2311,7 @@ function viewService(){
           return `<button class="mvchip" aria-pressed="${svVeh===v.code}" onclick="svVeh='${esc(v.code)}';openSvc=null;render()">${
             esc(v.code)}<span class="c">${n}</span></button>`;}).join("")}
       </div>
-      <div class="bd" style="padding-bottom:0"><input type="text" placeholder="輸入單據編號找保養單，例如 保-I-2026-01" value="${esc(svQ||"")}"
+      <div class="bd" style="padding-bottom:0"><input type="text" placeholder="輸入單據編號找保養單，例如 養-20261222-01" value="${esc(svQ||"")}"
         onchange="svQ=this.value;openSvc=null;render()" style="max-width:340px"></div>
       ${svVeh?"":`<div class="bd" style="padding-top:0"><div class="iseg" style="margin:0;max-width:240px">
         <button aria-pressed="${svSort!=="veh"}" onclick="svSort='time';render()">依時間</button>
