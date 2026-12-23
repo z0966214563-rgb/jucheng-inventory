@@ -5654,11 +5654,11 @@ const WAYT={scrap:"報廢",sell:"出售"};
 /* 儀器的異動紀錄（停用、報廢呈報、報廢核准、遺失、找回、恢復使用），印在 QP-16-02 */
 function eventsOf(id){
   const out=[];
-  stopsOf(id).forEach(s=>out.push({d:dOnly(s.stop_date),k:"停用",
+  stopsOf(id).forEach(s=>out.push({d:dOnly(s.stop_date),k:"停用",no:s.doc_no||"",
     t:(s.reason||"")+(s.note?"："+s.note:"")+(s.notify?"；通知 "+s.notify:"")+(s.backup?"；備用 "+s.backup:""),
     w:(s.person?"停用人 "+s.person:"")+(s.resumed_at?"；"+dOnly(s.resumed_at)+" 恢復使用":"")}));
   scrapsOf(id).forEach(r=>{
-    out.push({d:dOnly(r.by_date||r.created_at),k:"報廢呈報",
+    out.push({d:dOnly(r.by_date||r.created_at),k:"報廢呈報",no:r.doc_no||"",
       t:"事由："+(r.reason||"—")+(r.repair_result?"；送修結果："+r.repair_result:"")+"；處理方式："+(WAYT[r.way]||"報廢")+(r.value?"；估值 "+r.value:""),
       w:"呈報人 "+(r.by_name||"")});
     if(r.appr_at) out.push({d:dOnly(r.appr_at),k:"報廢核准",t:"經核准，儀器報廢",w:"核准人 "+(r.appr_name||"")}); });
@@ -5976,6 +5976,7 @@ function viewEqDetail(){
           <span class="enm" style="font-size:13px">${esc(m.content)}
             <br><span class="num" style="font-size:11.5px;color:var(--ink2)">${esc(m.no||"")}</span>
             <span style="font-size:11.5px;color:var(--muted)">　維護人 ${esc(m.person||"—")}｜${maintMgr(m)?"主管 "+esc(maintMgr(m)):"待主管簽名"}</span></span>
+          <span style="flex:0 0 auto"><button class="btn tiny ghost" onclick="recGo('maint','${m.id}')">詳細</button></span>
         </div>`).join("")}</div>`:`<div style="color:var(--muted);font-size:13.5px;padding:6px 0">還沒有保養維護記錄（在設備履歷卡登保養時，勾選這台儀器就會留在這裡）</div>`; })()}
 
       <h3 style="font-size:14px;font-weight:900;margin:22px 0 8px">修護紀錄</h3>
@@ -5993,6 +5994,7 @@ function viewEqDetail(){
         <div class="ilist">${stops.map(s=>`<div class="eqrow" style="cursor:default">
           <span class="eno" style="flex:0 0 78px">${dOnly(s.stop_date)}</span>
           <span class="enm" style="font-size:13px">${esc(s.reason)}${s.note?"："+esc(s.note):""}
+            ${s.doc_no?`<br><span class="num" style="font-size:11.5px;color:var(--ink2)">${esc(s.doc_no)}</span>`:""}
             <br><span style="font-size:11.5px;color:var(--muted)">
             ${s.resumed_at?"已恢復使用":e.status==="scrap"?"之後已報廢":"仍停用中"}${s.notify?"｜通知 "+esc(s.notify):""}${s.backup?"｜備用 "+esc(s.backup):""}
             ${s.reported?"｜已通報送修":""}${s.person?"｜停用人 "+esc(s.person):""}</span></span>
@@ -6003,13 +6005,14 @@ function viewEqDetail(){
         <div class="ilist">${scrapsOf(e.id).map(r=>`<div class="eqrow" style="cursor:default">
           <span class="eno" style="flex:0 0 78px">${dOnly(r.by_date||r.created_at)}</span>
           <span class="enm" style="font-size:13px">事由：${esc(r.reason)||"—"}${r.repair_result?"<br>送修結果："+esc(r.repair_result):""}
+            ${r.doc_no?`<br><span class="num" style="font-size:11.5px;color:var(--ink2)">${esc(r.doc_no)}</span>`:""}
             <br><span style="font-size:11.5px;color:var(--muted)">處理方式 ${WAYT[r.way]||"報廢"}${r.value?"｜估值 "+esc(r.value):""}｜呈報人 ${esc(r.by_name||"")}｜${
               r.appr_at?"核准 "+esc(r.appr_name||"")+"（"+dOnly(r.appr_at)+"）":"待核准"}</span></span>
           <span style="flex:0 0 auto"><button class="btn tiny ghost" onclick="printWhat='scrap:${r.id}';render()">呈報單</button></span>
         </div>`).join("")}</div>`:""}
 
       <div style="margin-top:20px;padding-top:13px;border-top:1px solid var(--line2)" class="noprint">
-        <button class="btn sm ghost" onclick="printWhat='1602:${e.id}';render()">列印 QP-16-02 履歷表</button>
+        <button class="btn sm ghost" onclick="printWhat='1602:${e.id}';render()">列印 量測儀器履歷表</button>
       </div>
     </div></div>`;
 }
@@ -6636,6 +6639,41 @@ function packText(c){
 }
 const inspDone=c=>logsOf(c.id).some(l=>l.kind==="insp"&&l.ym===curYM());
 
+let docQ="";
+const KIND_NM={maint:"保養",cal:"校驗",fix:"修護",stop:"停用",scrap:"報廢呈報"};
+function docSearchHits(q){
+  q=String(q||"").trim().replace(/\s+/g,""); if(!q) return [];
+  const I=ISO||{}, hit=n=>n&&String(n).includes(q), out=[];
+  (I.cals||[]).forEach(r=>hit(r.doc_no)&&out.push({no:r.doc_no,k:"校驗",d:dOnly(r.cal_date),w:(eqById(r.equip_id)||{}).no||"",go:`recGo('cal','${r.id}')`}));
+  (I.fixes||[]).forEach(r=>hit(r.doc_no)&&out.push({no:r.doc_no,k:"修護",d:dOnly(r.fix_date),w:(eqById(r.equip_id)||{}).no||"",go:`recGo('fix','${r.id}')`}));
+  (I.stops||[]).forEach(r=>hit(r.doc_no)&&out.push({no:r.doc_no,k:"停用",d:dOnly(r.stop_date),w:(eqById(r.equip_id)||{}).no||"",go:`isoBackY=window.scrollY;eqOpen='${r.equip_id}';window.scrollTo(0,0);render()`}));
+  (I.scraps||[]).forEach(r=>hit(r.doc_no)&&out.push({no:r.doc_no,k:"報廢呈報",d:dOnly(r.by_date||r.created_at),w:(eqById(r.equip_id)||{}).no||"",go:`isoBackY=window.scrollY;eqOpen='${r.equip_id}';window.scrollTo(0,0);render()`}));
+  (I.logs||[]).filter(l=>l.src!=="maint"&&hit(l.no)).forEach(l=>{const c=cardById(l.card_id);
+    out.push({no:l.no,k:l.kind==="svc"?"車輛保養":"保養",d:dOnly(l.log_date),w:c?c.name:"",
+      go:l.kind==="svc"?`isoBackY=window.scrollY;cardOpen='${l.card_id}';window.scrollTo(0,0);render()`:`recGo('maint','${l.id}')`});});
+  (I.voids||[]).filter(v=>hit(v.no)).forEach(v=>out.push({no:v.no,k:KIND_NM[v.kind]||"",d:dOnly(v.doc_date),w:v.note||"",void:v}));
+  return out.sort((a,b)=>String(a.no).localeCompare(String(b.no)));
+}
+function docSearchBox(){
+  const hits=docQ?docSearchHits(docQ):[], vs=(ISO&&ISO.voids)||[];
+  return `<div class="noprint" style="margin:12px 0 4px">
+    <div style="display:flex;gap:7px"><input type="text" id="docq" value="${esc(docQ)}" placeholder="輸入單據編號找紀錄，例如 養-20261222-01"
+        style="flex:1" onkeydown="if(event.key==='Enter'){docQ=this.value;render()}" onchange="docQ=this.value;render()">
+      <button class="btn sm ghost" onclick="docQ=document.getElementById('docq').value;render()">找</button>
+      ${docQ?`<button class="btn sm ghost" onclick="docQ='';render()">清除</button>`:""}</div>
+    ${docQ?(hits.length?`<div class="ilist" style="margin-top:8px">${hits.map(h=>`<div class="eqrow" style="${h.void?"cursor:default;opacity:.75":""}"
+        ${h.void?"":`onclick="${h.go}"`}>
+        <span class="eno" style="flex:0 0 150px">${esc(h.no)}</span>
+        <span class="enm" style="font-size:13px">${esc(h.k)}　${h.d}${h.void?` <span class="ipill grey">已作廢</span><br><span style="font-size:11.5px;color:var(--muted)">${esc(h.w)}｜${fmtTs(okLocal(h.void.voided_at))} ${esc(h.void.voided_by||"")} 刪除</span>`:`　${esc(h.w)}`}</span>
+        </div>`).join("")}</div>`
+      :`<div style="color:var(--muted);font-size:13.5px;padding:8px 0">找不到「${esc(docQ)}」這個編號</div>`):""}
+    ${vs.length?`<details style="margin-top:8px"><summary style="cursor:pointer;font-size:13px;color:var(--ink2)">作廢紀錄（${vs.length} 筆，編號不會再被使用）</summary>
+      <div class="ilist" style="margin-top:6px">${vs.map(v=>`<div class="eqrow" style="cursor:default">
+        <span class="eno" style="flex:0 0 150px">${esc(v.no)}</span>
+        <span class="enm" style="font-size:12.5px">${esc(KIND_NM[v.kind]||"")}　${esc(v.note||"")}
+          <br><span style="color:var(--muted)">${fmtTs(okLocal(v.voided_at))}　${esc(v.voided_by||"")} 刪除</span></span></div>`).join("")}</div></details>`:""}
+  </div>`;
+}
 function viewCardList(){
   const cs=CARDS();
   const late=cs.filter(c=>c.insp_on&&!inspDone(c));
@@ -6643,6 +6681,7 @@ function viewCardList(){
     <div class="hd"><h2>設備履歷與維修紀錄</h2>
       <span class="num" style="margin-left:auto;font-size:12px;color:var(--muted)">${cs.length} 張</span></div>
     <div class="bd" style="padding:4px 14px 14px">
+      ${docSearchBox()}
       ${late.length?`<div class="note" style="margin:10px 0"><b>${curYM()} 還有 ${late.length} 張卡沒巡檢</b>：
         ${late.map(c=>esc(c.name)).join("、")}</div>`:""}
       ${cs.map(c=>{
@@ -6674,33 +6713,7 @@ function viewCardDetail(){
   if(inspSet===c.id) return viewInspSet(c);
   if(inspNew)        return viewInspRun(c);
   const lg=logsOf(c.id);
-  return `<button class="btn sm ghost noprint" style="margin-bottom:11px" onclick="cardOpen=null;isoBackTo()">← 回${okFrom?"待確認":"履歷清單"}</button>
-  <div class="card"><div class="hd"><h2>${esc(c.name)} 設備履歷與維修紀錄</h2></div><div class="bd">
-    <table class="kv">
-      <tr><th>設備名稱</th><td>${esc(c.name)}</td><th>機器編號</th><td class="num">${c.kind==="veh"?"車-"+esc(c.veh_code):"—"}</td></tr>
-      <tr><th>製造廠商</th><td>${esc(c.maker)||"—"}</td><th>購入日期</th><td class="num">${dOnly(c.buy_date)||"—"}</td></tr>
-      <tr><th>保管單位</th><td>${esc(c.keeper)}</td><th>負責人</th><td>${esc(c.owner_name)||"—"}</td></tr>
-    </table>
-    <div style="background:#F7F8FA;border:1px solid var(--line);border-radius:3px;padding:11px 13px;margin:12px 0">
-      <span class="lbl" style="display:block;margin-bottom:5px">套裝內容（自訂）${c.pack_note?"":"　· 系統自動帶出"}</span>
-      <div style="font-size:13.5px;line-height:1.7">${esc(packText(c))||"—"}</div>
-    </div>
-    <div style="display:flex;gap:7px;flex-wrap:wrap;margin-bottom:6px" class="noprint">
-      <button class="btn tiny ghost" onclick="cardEditOpen('${c.id}')">編輯基本資料</button>
-      <button class="btn tiny ghost" onclick="inspSet='${c.id}';render()">巡檢設定</button>
-      ${c.kind==="custom"?`<button class="btn tiny ghost" onclick="cardDel('${c.id}')">刪除這張卡</button>`:""}
-    </div>
-
-    ${c.kind==="veh"?`<div class="note">這台車的<b>保養紀錄由車輛管理系統自動帶入</b>（含發票照片），
-      不用在這裡重打。下面「＋ 新增保養紀錄」只用來補登車輛系統沒有的事，例如工具箱、車內設備的維護。</div>`:""}
-    ${c.insp_on?(inspDone(c)
-      ?`<div class="okbox" style="margin-top:12px">${curYM()} 已完成自主巡檢</div>`
-      :`<div class="note" style="margin-top:12px"><b>${curYM()} 尚未巡檢</b>
-          <button class="btn tiny amber noprint" style="margin-left:8px" onclick="inspOpen('${c.id}')">現在巡檢</button></div>`)
-      :""}
-
-    <h3 style="font-size:14px;font-weight:900;margin:20px 0 8px">保養維護紀錄</h3>
-    ${lg.length?`<table class="kv"><tr><th style="width:13%">日期</th><th style="width:15%">單據編號</th><th style="width:auto">保養維護記錄</th>
+  const logTbl=(lg,emp)=>lg.length?`<table class="kv"><tr><th style="width:13%">日期</th><th style="width:15%">單據編號</th><th style="width:auto">保養維護記錄</th>
         <th style="width:16%">維護人</th><th style="width:20%">主管</th><th class="noprint" style="width:1%"></th></tr>
       ${lg.map(l=>{const svc=l.kind==="svc";
         return `<tr>
@@ -6718,10 +6731,45 @@ function viewCardDetail(){
                  ?`isoDo(()=>rpc('svc_confirm',{p_token:token,p_id:'${String(l.id).slice(4)}'}),'已確認')`
                  :`isoDo(()=>rpc('log_confirm',{p_token:token,p_id:'${l.id}'}),'已確認')`}">確認</button>`)}</td>
         <td class="noprint" style="white-space:nowrap">
+          ${svc?"":`<button class="btn tiny ghost" onclick="recGo('maint','${l.id}')">詳細</button> `}
           ${l.photo?`<button class="btn tiny ghost" onclick="showIso('${l.photo}')">${svc?"發票":"看"}</button>`:""}
           ${svc||l.mgr_name||LOGAUTO.includes(l.src)?"":`<button class="btn tiny ghost" onclick="isoDel('log_delete','${l.id}','這筆紀錄')">✕</button>`}</td>
       </tr>`;}).join("")}</table>`
-      :`<div style="color:var(--muted);font-size:13.5px;padding:6px 0">還沒有保養紀錄</div>`}
+      :`<div style="color:var(--muted);font-size:13.5px;padding:6px 0">${emp||"還沒有保養紀錄"}</div>`;
+  return `<button class="btn sm ghost noprint" style="margin-bottom:11px" onclick="cardOpen=null;isoBackTo()">← 回${okFrom?"待確認":"履歷清單"}</button>
+  <div class="card"><div class="hd"><h2>${esc(c.name)} 設備履歷與維修紀錄</h2></div><div class="bd">
+    <table class="kv">
+      <tr><th>設備名稱</th><td>${esc(c.name)}</td><th>機器編號</th><td class="num">${c.kind==="veh"?"車-"+esc(c.veh_code):"—"}</td></tr>
+      <tr><th>製造廠商</th><td>${esc(c.maker)||"—"}</td><th>購入日期</th><td class="num">${dOnly(c.buy_date)||"—"}</td></tr>
+      <tr><th>保管單位</th><td>${esc(c.keeper)}</td><th>負責人</th><td>${esc(c.owner_name)||"—"}</td></tr>
+    </table>
+    <div style="background:#F7F8FA;border:1px solid var(--line);border-radius:3px;padding:11px 13px;margin:12px 0">
+      <span class="lbl" style="display:block;margin-bottom:5px">套裝內容（自訂）${c.pack_note?"":"　· 系統自動帶出"}</span>
+      <div style="font-size:13.5px;line-height:1.7">${esc(packText(c))||"—"}</div>
+    </div>
+    <div style="display:flex;gap:7px;flex-wrap:wrap;margin-bottom:6px" class="noprint">
+      <button class="btn tiny ghost" onclick="cardEditOpen('${c.id}')">編輯基本資料</button>
+      <button class="btn tiny ghost" onclick="inspSet='${c.id}';render()">巡檢設定</button>
+      ${c.kind==="custom"?`<button class="btn tiny ghost" onclick="cardDel('${c.id}')">刪除這張卡</button>`:""}
+    </div>
+
+    ${c.kind==="veh"?`<div class="note">這台車<b>自己的外面保養由車輛管理系統自動帶入</b>（含發票照片），不用在這裡重打。
+      「＋ 新增保養紀錄」是登<b>車上工具、設備</b>的保養，會記在「車上設備保養紀錄」。</div>`:""}
+    ${c.insp_on?(inspDone(c)
+      ?`<div class="okbox" style="margin-top:12px">${curYM()} 已完成自主巡檢</div>`
+      :`<div class="note" style="margin-top:12px"><b>${curYM()} 尚未巡檢</b>
+          <button class="btn tiny amber noprint" style="margin-left:8px" onclick="inspOpen('${c.id}')">現在巡檢</button></div>`)
+      :""}
+
+    ${c.kind==="veh"?`
+    <h3 style="font-size:14px;font-weight:900;margin:20px 0 4px">車輛保養（外面保養）</h3>
+    <div style="font-size:12px;color:var(--muted);margin-bottom:6px">只放車輛管理系統登的外面保養單，單據編號跟那邊一樣</div>
+    ${logTbl(lg.filter(l=>l.kind==="svc"),"還沒有外面保養紀錄")}
+    <h3 style="font-size:14px;font-weight:900;margin:24px 0 4px">車上設備保養紀錄</h3>
+    <div style="font-size:12px;color:var(--muted);margin-bottom:6px">車上工具、設備的保養維護，以及停用、報廢、遺失、校驗等自動留下的紀錄</div>
+    ${logTbl(lg.filter(l=>l.kind!=="svc"),"還沒有車上設備的保養紀錄")}`
+    :`<h3 style="font-size:14px;font-weight:900;margin:20px 0 8px">保養維護紀錄</h3>
+    ${logTbl(lg)}`}
 
     ${logNew?`<div style="border:1px solid var(--line);border-radius:3px;padding:12px;margin-top:12px;background:#fff">
       <div class="g2">
@@ -6748,7 +6796,10 @@ function viewCardDetail(){
      :`<button class="btn sm amber noprint" style="margin-top:11px" onclick="logOpen()">＋ 新增保養紀錄</button>`}
 
     <div style="margin-top:18px;padding-top:13px;border-top:1px solid var(--line2)" class="noprint">
-      <button class="btn sm ghost" onclick="printWhat='0501:${c.id}';render()">列印 QP-05-01${c.kind==="veh"?"（保養紀錄）":""}</button>
+      ${c.kind==="veh"
+        ?`<button class="btn sm ghost" onclick="printWhat='0501:${c.id}:svc';render()">列印 車輛保養紀錄</button>
+          <button class="btn sm ghost" style="margin-left:7px" onclick="printWhat='0501:${c.id}:eq';render()">列印 車上設備保養紀錄</button>`
+        :`<button class="btn sm ghost" onclick="printWhat='0501:${c.id}';render()">列印 設備履歷與維修紀錄表</button>`}
       ${c.kind==="veh"?`<button class="btn sm ghost" style="margin-left:7px" onclick="printVeh('${c.id}',20)">列印 出車紀錄表</button>`:""}
     </div>
   </div></div>`;
@@ -6824,7 +6875,7 @@ function viewInspSet(c){
       <input type="text" id="insp_new" placeholder="新增一個檢查項目" style="flex:1">
       <button class="btn sm ghost" onclick="inspItemAdd('${c.id}')">加入</button>
     </div>
-    <div class="note">QP-05 §5.3.2 要求每月對重要機具自主巡檢並記錄在這張表。項目完全由你決定，
+    <div class="note">每月對重要機具自主巡檢，並記錄在這張表。項目完全由你決定，
       不同的卡可以設不同項目。</div>
   </div></div>`;
 }
@@ -6884,26 +6935,28 @@ function viewPrintMenu(){
   return `<div class="card"><div class="hd"><h2>列印 ISO 表單</h2></div><div class="bd">
     <div class="note">印出來的內容直接取自系統目前的資料。<b>需要主管或執行長手簽的，就印出來簽。</b>
       系統裡已經按過確認的，會印出姓名與時間。</div>
-    ${[["1601","QP-16-01 量測儀器一覽表","所有量測儀器，一台一列"],
-       ["1603:"+Y,"QP-16-03 量測儀器年度校驗計畫表",Y+" 年度，○ 計劃 ⊕ 實施，自動排"],
-       ["0502:meas","QP-05-02 設備一覽表 · 量測儀器","一個編號一列，含校驗資訊"],
-       ["0502:inst","QP-05-02 設備一覽表 · 儀器","一個編號一列，免校驗"],
-       ["0502:tool","QP-05-02 設備一覽表 · 工具","一個品項一列，不編號；耗材不列入"],
-       ["0502:veh","QP-05-02 設備一覽表 · 車輛",""]].map(([k,t,d])=>
+    ${[["1601","量測儀器一覽表","所有量測儀器，一台一列"],
+       ["1603:"+Y,"量測儀器年度校驗計畫表",Y+" 年度，○ 計劃 ⊕ 實施，自動排"],
+       ["0502:meas","設備一覽表 · 量測儀器","一個編號一列，含校驗資訊"],
+       ["0502:inst","設備一覽表 · 儀器","一個編號一列，免校驗"],
+       ["0502:tool","設備一覽表 · 工具","一個品項一列，不編號；耗材不列入"],
+       ["0502:veh","設備一覽表 · 車輛",""]].map(([k,t,d])=>
       `<div class="row"><div class="info"><div class="nm">${t}</div>
         ${d?`<div class="meta">${d}</div>`:""}</div>
         <button class="btn tiny ghost" onclick="printWhat='${k}';window.scrollTo(0,0);render()">列印</button></div>`).join("")}
-    <label class="f" style="margin-top:14px"><span class="lbl">一般工具的負責人員（整張 QP-05-02 一般工具表都帶這個名字）</span>
+    <label class="f" style="margin-top:14px"><span class="lbl">一般工具的負責人員（整張一般工具設備一覽表都帶這個名字）</span>
       <input type="text" id="t_owner" value="${esc(S.toolOwner||"")}" placeholder="例：冠揚"
         onchange="saveToolOwner(this.value)"></label>
     <div class="lbl" style="margin:-8px 0 4px">一般工具通常同一個人管，所以設一次就好，不用每一項填。</div>
     <div class="note" style="margin-top:12px">
-      QP-16-02 履歷表在每一台儀器的頁面底下；QP-05-01 設備履歷在每一張履歷卡底下；
-      QP-05-03 報廢呈報單在有呈報單的儀器頁面裡。
+      量測儀器履歷表在每一台儀器的頁面底下；設備履歷與維修紀錄表在每一張履歷卡底下；
+      報廢呈報單在有呈報單的儀器頁面裡。
     </div>
   </div></div>`;
 }
-const pfHead=(no,ver)=>`<div class="fh"><span>表單編號：${no}</span>
+const FORMNM={"QP-16-01":"量測儀器一覽表","QP-16-02":"量測儀器履歷表","QP-16-03":"量測儀器年度校驗計畫表",
+  "QP-05-01":"設備履歷與維修紀錄表","QP-05-01 附表":"車輛出車紀錄表","QP-05-02":"設備一覽表","QP-05-03":"設備報廢呈報單"};
+const pfHead=(no,ver)=>`<div class="fh"><span>表單：${FORMNM[no]||no}</span>
   <span>${esc(regName(REG))}</span><span>版次：${ver||"A"}</span></div>`;
 const pfSig=`<div class="sig"><span>審核：____________</span><span>製表：____________</span></div>`;
 const CO='<div style="text-align:center;font-size:12px;margin-bottom:2px">囍悅家居有限公司</div>';
@@ -6948,6 +7001,7 @@ function recRows(t,r,e){
     +row("維護人",esc(r.person)||"—");
 }
 function viewRec(){
+  if(recOpen.t==="maint") return viewMaint();
   const r=recGet(recOpen.t,recOpen.id); const e=r&&eqById(r.equip_id);
   if(!r||!e){ recOpen=null; return viewEqDetail(); }
   const t=recOpen.t, nm=t==="cal"?"校驗紀錄":"修護紀錄", phs=photosOf(r);
@@ -6989,6 +7043,57 @@ async function recDel(){
   await isoDo(async()=>{ await rpc(t==="cal"?"eq_cal_delete":"eq_fix_delete",{p_token:token,p_id:id}); recOpen=null; },"已刪除");
   window.scrollTo(0,recBackY);
 }
+/* ---------- 保養紀錄單筆（卡上的保養，或儀器自己的那一筆；同一張單同一個號） ---------- */
+function maintInfo(id){
+  const L=(ISO&&ISO.logs)||[]; const l=L.find(x=>x.id===id); if(!l) return null;
+  const par=l.src==="maint"?(L.find(x=>x.id===l.ref_id)||l):l;
+  const kids=L.filter(x=>x.src==="maint"&&x.ref_id===par.id);
+  return {l,par,kids,card:cardById(par.card_id)};
+}
+function viewMaint(){
+  const m=maintInfo(recOpen.id); if(!m){ recOpen=null; return viewCardList(); }
+  const {l,par,kids,card}=m, e=l.src==="maint"?eqById(l.equip_id):null;
+  const row=(a,b)=>`<tr><th>${a}</th><td>${b}</td></tr>`;
+  const ph=par.photo||l.photo;
+  return `<button class="btn sm ghost noprint" style="margin-bottom:11px" onclick="recBack()">← 返回</button>
+  <div class="card"><div class="hd"><h2>保養紀錄</h2>
+    <span class="num" style="margin-left:auto;font-size:13px;color:var(--ink2)">${esc(par.no||"")}</span></div>
+    <div class="bd"><table class="kv kv2">
+      ${row("單據編號",`<b class="num">${esc(par.no||"")||"—"}</b>`)}
+      ${row("日期",`<span class="num">${dOnly(par.log_date)}</span>`)}
+      ${row("履歷卡",esc(card?card.name:"—"))}
+      ${e?row("這台儀器",`${esc(e.no)}　${esc(e.item_name)}`):""}
+      ${row("保養內容",esc(par.content))}
+      ${row("維護人",esc(par.person)||"—")}
+      ${row("同一張單的儀器",kids.length?kids.map(k=>{const q=eqById(k.equip_id);return q?esc(q.no):""}).filter(Boolean).join("、"):"沒有勾選儀器")}
+      ${row("主管簽名",par.mgr_name?`${esc(par.mgr_name)}　<span class="num" style="font-size:12px;color:var(--muted)">${fmtTs(par.mgr_at)}</span>`:"尚未簽名")}
+    </table>
+    <div class="lbl" style="margin:14px 0 6px">照片</div>
+    ${ph?(isoUrls[ph]?`<div class="phgrid big"><div class="phc"><img src="${isoUrls[ph]}" alt="保養照片" onclick="showIso('${ph}')"></div></div>`
+        :`<button class="btn tiny ghost" onclick="showIso('${ph}')">看照片</button>`)
+       :`<div style="color:var(--muted);font-size:13.5px">這筆沒有拍照</div>`}
+    <div style="margin-top:14px" class="noprint">
+      <button class="btn sm amber" onclick="printWhat='maint:${par.id}';window.scrollTo(0,0);render()">列印這筆保養紀錄</button></div>
+  </div></div>`;
+}
+function pfMaint(id){
+  const m=maintInfo(id); if(!m) return "";
+  const {par,kids,card}=m; const u=par.photo?isoUrls[par.photo]:"";
+  return `<div class="iso-form">
+    <div class="fh"><span>單據編號：${esc(par.no||"")||"—"}</span><span>${esc(regName(REG))}</span><span>列印：${isoToday()}</span></div>
+    ${CO}<div class="ft">保 養 維 護 紀 錄</div>
+    <table class="pf rec">
+      <tr><th>單據編號</th><td>${esc(par.no||"")||"—"}</td></tr>
+      <tr><th>日期</th><td>${dOnly(par.log_date)}</td></tr>
+      <tr><th>履歷卡</th><td>${esc(card?card.name:"—")}</td></tr>
+      <tr><th>保養內容</th><td>${esc(par.content)}</td></tr>
+      <tr><th>保養的儀器</th><td>${kids.length?kids.map(k=>{const q=eqById(k.equip_id);return q?esc(q.no)+" "+esc(q.item_name):""}).filter(Boolean).join("、"):"—"}</td></tr>
+      <tr><th>維護人</th><td>${esc(par.person)||"—"}</td></tr>
+    </table>
+    ${u?`<div class="recph"><img src="${u}" alt=""></div>`:""}
+    <div class="sig"><span>維護人：${esc(par.person)||"____________"}</span>
+      <span>主管簽名：${par.mgr_name?esc(par.mgr_name)+"（"+fmtTs(par.mgr_at)+"）":"____________"}</span></div></div>`;
+}
 function pfRec(t,id){
   const r=recGet(t,id); const e=r&&eqById(r.equip_id); if(!r||!e) return "";
   const us=photosOf(r).map(x=>isoUrls[x]).filter(Boolean);
@@ -7002,12 +7107,13 @@ function pfRec(t,id){
       <span>主管確認：${r.ok_by?esc(okTxt(r)):"____________"}</span></div></div>`;
 }
 function viewPrint(){
-  const [k,arg]=String(printWhat).split(":");
+  const [k,arg,arg2]=String(printWhat).split(":");
   let body="";
   if(k==="1601")      body=pf1601();
   else if(k==="1602") body=pf1602(arg);
   else if(k==="1603") body=pf1603(parseInt(arg,10));
-  else if(k==="0501") body=pf0501(arg);
+  else if(k==="0501") body=pf0501(arg,arg2);
+  else if(k==="maint")body=pfMaint(arg);
   else if(k==="vtrip")body=pfVehTrips(arg);
   else if(k==="0502") body=pf0502(arg);
   else if(k==="scrap")body=pfScrap(arg);
@@ -7099,9 +7205,9 @@ function pf1602(id){
       ${Array(Math.max(0,3-cals.length)).fill('<tr><td class="mo">&nbsp;</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>').join("")}
     </table>
     ${evs.length?`<table class="pf" style="margin-top:9px">
-      <tr><th colspan="4">異 動 紀 錄（停用、報廢、遺失）</th></tr>
-      <tr><th style="width:12%">日期</th><th style="width:12%">事項</th><th>內容</th><th style="width:24%">經辦／核准</th></tr>
-      ${evs.map(v=>`<tr><td class="mo">${v.d}</td><td>${esc(v.k)}</td><td class="l">${esc(v.t)}</td><td>${esc(v.w)}</td></tr>`).join("")}
+      <tr><th colspan="5">異 動 紀 錄（停用、報廢、遺失）</th></tr>
+      <tr><th style="width:11%">日期</th><th style="width:17%">單據編號</th><th style="width:10%">事項</th><th>內容</th><th style="width:20%">經辦／核准</th></tr>
+      ${evs.map(v=>`<tr><td class="mo">${v.d}</td><td class="mo" style="font-size:11px">${esc(v.no||"")}</td><td>${esc(v.k)}</td><td class="l">${esc(v.t)}</td><td>${esc(v.w)}</td></tr>`).join("")}
     </table>`:""}</div>`;
 }
 /* ---------- 年度校驗計畫（QP-16-03） ----------
@@ -7202,16 +7308,18 @@ function pfVehTrips(cardId){
         <td class="mo">${Math.max(0,t.odo-t.prev_odo).toLocaleString()}</td></tr>`
         :`<tr><td class="mo">&nbsp;</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`).join("")}
     </table>
-    <div style="font-size:11px;color:#555;margin-top:6px">最近 ${v.n} 筆出車紀錄（新的在上）。保養紀錄請看 QP-05-01，用「單據編號」對照。${
+    <div style="font-size:11px;color:#555;margin-top:6px">最近 ${v.n} 筆出車紀錄（新的在上）。保養紀錄請看設備履歷與維修紀錄表，用「單據編號」對照。${
       v.err?"　出車紀錄沒讀到，可能沒有車輛管理的權限。":""}</div>
     ${pfSig}</div>`;
 }
-function pf0501(cardId){
+function pf0501(cardId,part){
   const c=cardById(cardId); if(!c) return "";
-  const lg=logsOf(cardId).slice().reverse();
+  let lg=logsOf(cardId).slice().reverse();
+  if(part==="svc") lg=lg.filter(l=>l.kind==="svc");
+  else if(part==="eq") lg=lg.filter(l=>l.kind!=="svc");
   const rows=lg.concat(Array(Math.max(0,6-lg.length)).fill(null));
   return `<div class="iso-form">${pfHead("QP-05-01")}
-    <div class="ft">設 備 履 歷 與 維 修 紀 錄 表</div>
+    <div class="ft">${part==="svc"?"車 輛 保 養 紀 錄 表（外面保養）":part==="eq"?"車 上 設 備 保 養 紀 錄 表":"設 備 履 歷 與 維 修 紀 錄 表"}</div>
     <table class="pf">
       <tr><td class="hd">設備名稱</td><td class="l">${esc(c.name)}</td>
           <td class="hd">機器編號</td><td class="l mo">${c.kind==="veh"?"車-"+esc(c.veh_code)+(c.plate?"（"+esc(c.plate)+"）":""):"—"}</td></tr>
@@ -7325,6 +7433,7 @@ function pfScrap(id){
   return `<div class="iso-form">${pfHead("QP-05-03")}${CO}
     <div class="ft">設 備 報 廢 呈 報 單</div>
     <table class="pf">
+      <tr><td class="hd">單據編號</td><td class="l mo" colspan="3">${esc(r.doc_no||"")||"—"}</td></tr>
       <tr><td class="hd">設備編號</td><td class="l mo">${esc(e.no||"")}</td>
           <td class="hd">設備名稱</td><td class="l">${esc(e.item_name||"")}${e.spec?"／"+esc(e.spec):""}</td></tr>
       <tr><td class="hd">廠　　牌</td><td class="l">${esc(e.brand||"")||"—"}</td>
