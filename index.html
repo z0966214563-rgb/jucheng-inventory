@@ -1233,9 +1233,16 @@ const H={apikey:SB_KEY,Authorization:"Bearer "+SB_KEY,"Content-Type":"applicatio
 
 
 async function rpc(fn,args){
-  const res=await fetch(`${SB_URL}/rest/v1/rpc/${fn}`,
-    {method:"POST",headers:H,body:JSON.stringify(args||{})});
-  const txt=await res.text();
+  const ctl=new AbortController(), tm=setTimeout(()=>ctl.abort(),45000);   // 訊號假連線時不要永遠卡住
+  let res,txt;
+  try{
+    res=await fetch(`${SB_URL}/rest/v1/rpc/${fn}`,
+      {method:"POST",headers:H,signal:ctl.signal,body:JSON.stringify(args||{})});
+    txt=await res.text();
+  }catch(e){
+    if(e&&e.name==="AbortError") throw new Error("網路太慢或訊號不穩，等了 45 秒沒有回應。這次送出可能已經成功，請先到紀錄確認；沒有的話再按一次送出（同一張單不會重複寫入）。");
+    throw e;
+  }finally{ clearTimeout(tm); }
   if(!res.ok){
     let msg=txt; try{const j=JSON.parse(txt); msg=j.message||j.hint||txt;}catch(e){}
     throw new Error(msg);
@@ -2546,7 +2553,7 @@ async function submitCount(){
     });
     await rpc("field_submit",{p:{region:REG,vehicle_code:veh,person:draft.person,
       time:nowHM(),photo_mode:S.photoMode,slot,lines,pkg_photos:pkgPhotos,session:ses,
-      units}});
+      units,uid:draft.uid}});
     if(units.length) markUnitChecked();
     const bad=lines.filter(l=>l.status!=="正常");
     lastSubmit={vehicle:veh,session:ses,
@@ -4526,7 +4533,7 @@ function voidAsk(what,extra){
 }
 async function delSheet(id){
   const r=S.records.find(x=>x.id===id); if(!r)return;
-  const why=voidAsk(`${r.vehicle} 車 ${r.date} 的盤點單`,"照片與明細會一併移除，原始資料會留底。");
+  const why=voidAsk(`${r.vehicle} 車 ${r.date} 的盤點單`,"照片與明細會一併移除，原始資料會留底。作廢後，這台車前一張盤點單的異常（遺失、損壞等）會重新出現在待補料。");
   if(why===null) return;
   await guard(async()=>{ await rpc("mgr_void",{p_token:token,p_kind:"sheet",p_id:id,p_reason:why});
     openRec=null; VOIDS=null; await reload(); render(); },"已作廢盤點單");
