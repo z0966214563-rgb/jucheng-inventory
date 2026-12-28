@@ -1409,6 +1409,39 @@ function unitCheckedRecently(){
 function markUnitChecked(){
   try{ localStorage.setItem("jc_unitchk:"+REG+":"+draft.vehicle, String(Date.now())); }catch(e){}
 }
+/* 異常（損壞／遺失）要選機身編號：只在「這一項不用編號盤點」時出現；要選幾台＝壞了／少了幾個 */
+function abnN(r,s){
+  if(!r||!s||s.status!=="abnormal") return 0;
+  if(s.type!=="損壞"&&s.type!=="遺失") return 0;
+  if(needUnit(r)||!funitsOf(r.itemId).length) return 0;
+  return Math.min(Math.max(Number(deltaOf(r,s))||0,0),8);
+}
+function abnSlots(rid){
+  const r=RW().find(x=>x.rid===rid), s=st(rid), n=abnN(r,s);
+  if(!draft.abn) draft.abn={};
+  const a=(draft.abn[rid]||[]).slice(0,n);
+  while(a.length<n) a.push("");
+  draft.abn[rid]=a; return a;
+}
+function setAbn(rid,i,v){ abnSlots(rid); draft.abn[rid][i]=v; render(); }
+const abnEmpty=(r,s)=>abnN(r,s)?abnSlots(r.rid).filter(v=>!v).length:0;
+function abnHTML(r,s){
+  if(!abnN(r,s)) return "";
+  const list=funitsOf(r.itemId).slice().sort((a,b)=>a.no.localeCompare(b.no,"zh-Hant",{numeric:true}));
+  const a=abnSlots(r.rid), used=a.filter(v=>v&&v!=="__unsure");
+  return `<div class="uslot" style="margin-top:10px">
+    <div class="ulead">${s.type==="損壞"?"壞掉的是哪一台？":"不見的是哪一台？"}
+      <i>看機身上的標籤選；看不到（例如已經遺失）就選「不確定」</i></div>
+    ${a.map((v,i)=>`<label class="urow ${v==="__unsure"?"none":v?"got":""}">
+      ${a.length>1?`<span class="un">${i+1}</span>`:""}
+      <select onchange="setAbn('${r.rid}',${i},this.value)">
+        <option value="" ${v?"":"selected"}>請選編號…</option>
+        ${list.map(u=>`<option value="${u.id}" ${v===u.id?"selected":""}
+          ${used.indexOf(u.id)>=0&&v!==u.id?"disabled":""}>${esc(u.no)}</option>`).join("")}
+        <option value="__unsure" ${v==="__unsure"?"selected":""}>不確定是哪一台</option>
+      </select></label>`).join("")}
+  </div>`;
+}
 /* 這一列的編號格子 */
 function uslots(rid){
   const r=RW().find(x=>x.rid===rid); if(!r) return [];
@@ -1534,6 +1567,7 @@ async function reload(){
   });
   await applyState(st,await signUrls(paths));
   lastLoad=Date.now();
+  pendLoad();
 }
 /* 兩個人同時在用：切回這個頁面時，自動抓最新資料（正在填表單時不動，免得把打到一半的字洗掉） */
 let lastLoad=0;
@@ -1601,6 +1635,13 @@ let editSku=null, editRow=null, openRec=null, lightbox=null;
 let edKind="tool", edAbbr="", edVal=false, edTrack=false;
 let openSku=null, unitEdit=null;      // 庫存頁展開的品項、正在編輯的編號
 let lostPick=null;
+let ISOPEND=0;   // ISO 設備「待確認」的數量（還沒點進 ISO 之前，先用這個顯示在報表按鈕上）
+function pendN(){ return ISO?okTodo().length:ISOPEND; }
+async function pendLoad(){
+  if(!token) return;
+  try{ const o=ISOPEND; ISOPEND=Number(await rpc("iso_pending_count",{p_token:token,p_region:REG}))||0; if(o!==ISOPEND&&!ISO) render(); }
+  catch(e){}
+}
 let lastSubmit=null;   // 剛送出的盤點單摘要（上午場用來提醒）
 let rDate=null, rVeh=null;   // 盤點結果頁：看哪一天、只看哪台車
 let nVeh={code:"",preload:false};
@@ -2272,6 +2313,7 @@ function rowHTML(r){
         <span class="deltahint">${deltaOf(r,s)===null?"":
           s.type==="損壞"?`壞 ${deltaOf(r,s)} 個`:
           s.type==="多出"?`車上有 ${s.actual} 個`:`車上剩 ${s.actual} 個`}</span></div>
+      ${abnHTML(r,s)}
       <div style="margin-top:10px"><input type="text" placeholder="備註（選填）" value="${s.note}" oninput="setNote('${r.rid}',this.value)"></div>
       ${byItem()?"":`<div class="shot">
         ${s.photo?`<img src="${s.photo}" alt="這一項的照片" onclick="shotZoom(this.src)">`:""}
@@ -2453,7 +2495,7 @@ function markPkgOK(){
   render();
   if(skip) toast(`有 ${skip} 項要選編號，請逐一選擇`);}
 
-function setOK(rid){const s=st(rid);s.status="ok";s.type="";s.actual=null;s.note="";s.photo=byItem()?s.photo:null;s.open=false;render();}
+function setOK(rid){const s=st(rid); if(draft.abn) delete draft.abn[rid]; s.status="ok";s.type="";s.actual=null;s.note="";s.photo=byItem()?s.photo:null;s.open=false;render();}
 function markOK(rid){
   const s=st(rid);
   if(byItem()&&!s.photo)return toast("請先拍這一項的照片");
@@ -2466,7 +2508,7 @@ function markBad(rid){
   else { s.status="abnormal"; s.open=true; }
   render();
 }
-function setType(rid,t){const s=st(rid);const prev=s.type;s.type=t;
+function setType(rid,t){const s=st(rid);const prev=s.type;s.type=t; if(prev!==t&&draft.abn) delete draft.abn[rid];
   if(s.actual===null||prev!==t) setDelta(rid,1);   // 預設差 1 個
   render();}
 function setActual(rid,v){st(rid).actual=v===""?null:Math.max(0,parseInt(v)||0);}
@@ -2476,6 +2518,7 @@ function closePanel(rid){const s=st(rid),r=RW().find(x=>x.rid===rid);
   if(s.actual===null)return toast("請填數量");
   if(!deltaOf(r,s))return toast(`請填「${deltaLabel(s.type)}」的數量`);
   if(!s.photo)return toast("異常項目需拍一張照片");
+  if(abnEmpty(r,s))return toast("請選是哪一台（機身上有標籤；看不到就選「不確定是哪一台」）");
   s.open=false;render();}
 function resetDraft(){if(confirm("清空目前這張盤點單？")){clearDraft();draft=newDraft();curPkg=firstPkg();resume=null;render();}}
 async function submitCount(){
@@ -2489,7 +2532,8 @@ async function submitCount(){
   }
   for(const r of RW()){const s=draft.items[r.rid];
     if(s.status==="abnormal"&&(!s.type||s.actual===null)){curPkg=r.pkg;s.open=true;render();return toast(`「${r.name}」尚未填完`);}
-    if(s.status==="abnormal"&&!s.photo){curPkg=r.pkg;s.open=true;render();return toast(`「${r.name}」缺照片`);}}
+    if(s.status==="abnormal"&&!s.photo){curPkg=r.pkg;s.open=true;render();return toast(`「${r.name}」缺照片`);}
+    if(s.status==="abnormal"&&abnEmpty(r,s)){curPkg=r.pkg;s.open=true;render();return toast(`「${r.name}」還沒選是哪一台`);}}
 
   busy=true; render();
   try{
@@ -2540,6 +2584,13 @@ async function submitCount(){
     }
     setProgress("寫入盤點單…");
     const ses=draft.session||"pm";
+    // 異常（損壞／遺失）的機身編號；選「不確定」就送空的，後台會請你指認
+    const abn=[];
+    RW().forEach(r=>{
+      const s0=draft.items[r.rid];
+      if(!abnN(r,s0)) return;
+      abnSlots(r.rid).forEach(v=>abn.push({item_name:r.name,status:s0.type,unit_id:(v&&v!=="__unsure")?v:null}));
+    });
     // 外勤選的編號：有選編號的項目才送
     const units=[];
     RW().forEach(r=>{
@@ -2553,7 +2604,7 @@ async function submitCount(){
     });
     await rpc("field_submit",{p:{region:REG,vehicle_code:veh,person:draft.person,
       time:nowHM(),photo_mode:S.photoMode,slot,lines,pkg_photos:pkgPhotos,session:ses,
-      units,uid:draft.uid}});
+      units,abn,uid:draft.uid}});
     if(units.length) markUnitChecked();
     const bad=lines.filter(l=>l.status!=="正常");
     lastSubmit={vehicle:veh,session:ses,
@@ -4312,13 +4363,17 @@ function alertPanel(){
         <div class="aact" style="flex-wrap:wrap;gap:7px;align-items:center">
           ${(a.cands&&a.cands.length)?`<select id="au_${a.id}" aria-label="選是哪一台"><option value="">選是哪一台…</option>${
             a.cands.map(c=>`<option value="${c.id}">${esc(c.no)}</option>`).join("")}</select>`:""}
-          <input type="text" id="an_${a.id}" style="flex:1;min-width:170px"
+          ${a.pending&&a.no?`<b class="num" style="font-size:14px">${esc(a.no)}</b>`:""}
+          ${a.photo?`<button class="btn ghost tiny" onclick="docView('${esc(a.photo)}','img')">看外勤拍的照片</button>`:""}
+          <input type="text" id="an_${a.id}" style="flex:1;min-width:170px" ${a.pending?`value="確認外勤回報"`:""}
             placeholder="${a.meas&&(a.kind==="missing"||a.kind==="damaged")?"處置說明（含這台量過的結果要不要重驗）":"處置說明（查到什麼、怎麼處理）"}">
           ${a.kind==="moved"?`<button class="btn ghost tiny" onclick="alertDo('${a.id}','move')">照外勤回報更新位置</button>`:""}
-          ${a.kind==="missing"&&a.unit_id?`<button class="btn ghost tiny" onclick="alertDo('${a.id}','found')">找到了，放回 ${esc(a.veh)} 車</button>`:""}
+          ${a.kind==="missing"&&a.unit_id&&!a.pending?`<button class="btn ghost tiny" onclick="alertDo('${a.id}','found')">找到了，放回 ${esc(a.veh)} 車</button>`:""}
+          ${a.kind==="missing"&&a.unit_id&&a.pending?`<button class="btn tiny" onclick="alertDo('${a.id}','lost')">確認遺失待查</button>`:""}
           ${a.kind==="missing"&&!a.unit_id?`<button class="btn ghost tiny" onclick="alertDo('${a.id}','lost')">指認為遺失待查</button>`:""}
-          ${a.kind==="damaged"?`<button class="btn ghost tiny" onclick="alertDo('${a.id}','stop')">指認並停用</button>`:""}
-          <button class="btn ghost tiny" onclick="alertDo('${a.id}','ok')">${a.kind==="missing"&&a.unit_id?"確認遺失":"已處理"}</button>
+          ${a.kind==="damaged"?(a.pending&&a.unit_id?`<button class="btn tiny" onclick="alertDo('${a.id}','stop')">確認停用</button>`
+              :`<button class="btn ghost tiny" onclick="alertDo('${a.id}','stop')">指認並停用</button>`):""}
+          <button class="btn ghost tiny" onclick="alertDo('${a.id}','ok')">${a.pending?"不用處理":a.kind==="missing"&&a.unit_id?"確認遺失":"已處理"}</button>
         </div></div>`).join("")}
     </div></div>`;
 }
@@ -4326,7 +4381,7 @@ async function alertDo(id,act){
   const a=alertsOpen().find(x=>x.id===id);
   const note=((document.getElementById("an_"+id)||{}).value||"").trim();
   const unitSel=document.getElementById("au_"+id);
-  const unit=unitSel&&unitSel.value?unitSel.value:null;
+  const unit=unitSel&&unitSel.value?unitSel.value:((a&&a.unit_id)||null);
   if(note.length<2) return toast("請先填處置說明（查到什麼、怎麼處理）");
   if((act==="lost"||act==="stop")&&!unit) return toast("請先選是哪一台");
   if(act==="move"&&a&&!confirm(
@@ -7490,7 +7545,7 @@ function subBar(){
   const ks=GROUPS[groupOf(tab)]||[];
   if(ks.length<2) return "";
   return `<div class="subbar noprint">${ks.map(k=>{
-    const n=(k==="result")?alertsOpen().length:0;
+    const n=(k==="result")?alertsOpen().length:(k==="iso")?pendN():0;
     return `<button aria-pressed="${tab===k}" onclick="go('${k}')">${SCREEN[k][0]}${
       n?`<i class="sbb">${n}</i>`:""}</button>`;}).join("")}</div>`;
 }
@@ -7562,7 +7617,7 @@ function render(){
   const t=TABS[role];
   if(t.length>1){ nv.className="tabs"; nv.style.gridTemplateColumns=`repeat(${t.length},1fr)`;
     nv.innerHTML=t.map(([k,i,l])=>{
-      const n=(k==="day")?alertsOpen().length:0;
+      const n=(k==="day")?alertsOpen().length:(k==="rep")?pendN():0;
       return `<button aria-selected="${groupOf(tab)===k}" onclick="goGroup('${k}')"
         ><span class="ic">${i}${n?`<i class="nbadge">${n>9?"9+":n}</i>`:""}</span>${l}</button>`;}).join("");
     document.body.classList.remove("norole");
